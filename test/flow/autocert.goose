@@ -8,7 +8,7 @@
 // the CA's with EAB, and the binding's failures.
 import std;
 import os;
-import hash from "github.com/kaitk/goose-hash@v0.0.4";
+import hash from "github.com/kaitk/goose-hash@v0.0.6";
 import tls from "github.com/kaitk/goose-tls@v0.0.6";
 import acme from "../../";
 import check from "../check/";

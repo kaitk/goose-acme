@@ -2,7 +2,7 @@
 // fail compiles: scripts/test.sh checks it. Each such call is generic, so
 // goose check doesn't take it as a root outside acme::run.
 import std;
-import hash from "github.com/kaitk/goose-hash@v0.0.4";
+import hash from "github.com/kaitk/goose-hash@v0.0.6";
 import tls from "github.com/kaitk/goose-tls@v0.0.6";
 import http from "github.com/kaitk/goose-http@v0.5.17";
 import acme from "../../";
