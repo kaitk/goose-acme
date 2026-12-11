@@ -29,7 +29,7 @@ How it works is in [architecture](docs/architecture.md), the choices behind it i
 | 🟢 | The cache | rustls-acme's file names and formats, or autocert's (`Settings.autocert`), each read both ways; directory 0700 and files 0600; each file written whole or not at all. |
 | 🟢 | External account binding | `Settings.eab_kid` and `eab_key`; Pebble checks it. |
 | 🟢 | Over goose-http's HTTP client | `acme.socket`, for a lane. |
-| 🟢 | A goose-http server answering challenges | `acme.serve`: a lane mails each worker's chooser the challenges and the certificates, which take effect at the next ClientHello; tested against Pebble, renewing while it serves. Needs goose-http `v0.5.17`. |
+| 🟢 | A goose-http server answering challenges | `acme.serve`: a lane mails each worker's chooser the challenges and the certificates, which take effect at the next ClientHello; tested against Pebble, renewing while it serves. Needs goose-http `v0.6.2`. |
 | 🟡 | Let's Encrypt | Its staging service reached through `acme.socket`: directory, nonce, account, and an order it refused by policy (2026-10-22). A whole certificate needs a public server answering challenges (task 001). |
 | 🔴 | HTTP-01, DNS-01, wildcards | Out of scope ([decisions](docs/decisions.md#scope)). |
 
@@ -43,8 +43,8 @@ headers and libraries installed, as goose-tls asks
 ```goose
 import std;
 import hash from "github.com/kaitk/goose-hash@v0.0.6";
-import tls from "github.com/kaitk/goose-tls@v0.0.6";
-import http from "github.com/kaitk/goose-http@v0.5.17";
+import tls from "github.com/kaitk/goose-tls@v0.0.8";
+import http from "github.com/kaitk/goose-http@v0.6.2";
 import acme from "github.com/kaitk/goose-acme@v0.0.5";
 import acme.socket;
 
@@ -119,9 +119,9 @@ tasks/          task tracking (tasks/README.md)
 | What | Pin | Why |
 |---|---|---|
 | Goose compiler | `aardappel/goose` release `v2026.6` (`052dc6f`), which the scripts fetch ([setup](docs/development.md#set-up-the-goose-compiler)) | An official release builds the same on every platform |
-| goose-tls | `github.com/kaitk/goose-tls@v0.0.6` | P-256 keys, ES256, the CSR, the challenge certificate, and client TLS |
+| goose-tls | `github.com/kaitk/goose-tls@v0.0.8` | P-256 keys, ES256, the CSR, the challenge certificate, and client TLS |
 | goose-hash | `github.com/kaitk/goose-hash@v0.0.6` | SHA-256 |
-| goose-http | `github.com/kaitk/goose-http@v0.5.17`, in `socket.goose`, `serve.goose`, and the programs that import them | Its HTTP client, `http.client`, for `acme.socket`; its TLS server and mail, for `acme.serve` |
+| goose-http | `github.com/kaitk/goose-http@v0.6.2`, in `socket.goose`, `serve.goose`, and the programs that import them | Its HTTP client, `http.client`, for `acme.socket`; its TLS server and mail, for `acme.serve` |
 | Pebble | `v2.8.0`, in `scripts/pebble.sh` | The live test's CA |
 
 ## Credits

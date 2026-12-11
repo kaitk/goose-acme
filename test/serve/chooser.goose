@@ -5,8 +5,8 @@
 // while it lasts; and a name with no certificate, or none sent, is refused.
 import std;
 import hash from "github.com/kaitk/goose-hash@v0.0.6";
-import tls from "github.com/kaitk/goose-tls@v0.0.6";
-import http from "github.com/kaitk/goose-http@v0.5.17";
+import tls from "github.com/kaitk/goose-tls@v0.0.8";
+import http from "github.com/kaitk/goose-http@v0.6.2";
 import http.tls;
 import acme from "../../";
 import acme.serve;
