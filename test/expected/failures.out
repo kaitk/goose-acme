@@ -47,6 +47,64 @@ challenges still served: 0
 no domains:
 error: no domains to get a certificate for
 challenges still served: 0
+a newNonce of over 2,000 bytes:
+  GET /dir
+error: the CA's newNonce is longer than 1024 bytes
+challenges still served: 0
+a newOrder of over 2,000 bytes:
+  GET /dir
+error: the CA's newOrder is longer than 1024 bytes
+challenges still served: 0
+a finalize of over 2,000 bytes:
+  GET /dir
+  HEAD /nonce
+  POST /account
+  POST /order
+error: the CA's finalize is longer than 1024 bytes
+challenges still served: 0
+a value of over 2,000 bytes:
+  GET /dir
+  HEAD /nonce
+  POST /account
+  POST /order
+  POST /authz/example.test
+error: the CA's value is longer than 256 bytes
+challenges still served: 0
+a url of over 2,000 bytes:
+  GET /dir
+  HEAD /nonce
+  POST /account
+  POST /order
+  POST /authz/example.test
+error: the CA's url is longer than 1024 bytes
+challenges still served: 0
+a token of over 2,000 bytes:
+  GET /dir
+  HEAD /nonce
+  POST /account
+  POST /order
+  POST /authz/example.test
+error: the CA's token is longer than 256 bytes
+challenges still served: 0
+a status of over 2,000 bytes:
+  GET /dir
+  HEAD /nonce
+  POST /account
+  POST /order
+  POST /authz/example.test
+error: the CA's status is longer than 16 bytes
+challenges still served: 0
+a certificate of over 2,000 bytes:
+  GET /dir
+  HEAD /nonce
+  POST /account
+  POST /order
+  POST /authz/example.test
+  POST /order/1
+  POST /finalize/1
+  POST /order/1
+error: the CA's certificate is longer than 1024 bytes
+challenges still served: 0
 a cached file that can't be read: 0
 errors: 0
 ordered in its place:

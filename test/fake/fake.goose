@@ -26,11 +26,13 @@ struct Ca {
     // The last nonce issued; requests must carry it.
     nonce: i64 = 0,
     // Scenarios: refuse this many good nonces as bad; fail every challenge;
-    // start with every authorization valid; refuse the order.
+    // start with every authorization valid; refuse the order; give 2,000
+    // bytes for each member of this name.
     bad_nonces: i64 = 0,
     fail_challenge: bool = false,
     authorized: bool = false,
     refuse_order: bool = false,
+    long: u8[..32],
     // The account: its JWK, and how many accounts were made.
     jwk: u8[..256],
     accounts: i64 = 0,
@@ -98,7 +100,16 @@ fn reply(c: Ca&, r: acme::Response&, status: i64, body: const u8[:]) {
     r.status = status;
     c.nonce++;
     format(r.nonce, "n", c.nonce);
-    r.body.append(body);
+    let member = str("\"", c.long, "\":\"");
+    var rest = body;
+    loop {
+        let at = if c.long.len > 0 { find(rest, member) } else { -1 };
+        guard at >= 0 else { break; }
+        r.body.append(rest[..at + member.len]);
+        push_n(r.body, 'x', 2000);
+        rest = rest[at + member.len..];
+    }
+    r.body.append(rest);
 }
 
 fn problem(c: Ca&, r: acme::Response&, status: i64, kind: const u8[:], detail: const u8[:]) {

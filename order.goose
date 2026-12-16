@@ -81,9 +81,9 @@ fn order<I, C>(io: I&, challenges: C&, s: Settings) -> u8[>..] {
     exchange(io, "GET", s.directory, "", r);
     expect(r, 200, 200, s.directory);
     parsed(r.body, s.directory) { root =>
-        ses.new_nonce.append(text(root, "newNonce"));
-        ses.new_account.append(text(root, "newAccount"));
-        ses.new_order.append(text(root, "newOrder"));
+        keep(ses.new_nonce, root, "newNonce");
+        keep(ses.new_account, root, "newAccount");
+        keep(ses.new_order, root, "newOrder");
     };
     guard ses.new_nonce.len > 0 && ses.new_account.len > 0 && ses.new_order.len > 0 else {
         fail(str(s.directory, " lacks newNonce, newAccount, or newOrder"));
@@ -107,7 +107,7 @@ fn order<I, C>(io: I&, challenges: C&, s: Settings) -> u8[>..] {
     var finalize: u8[..1024] = [];
     var authorizations: u8[>..] = [];
     parsed(r.body, "newOrder") { root =>
-        finalize.append(text(root, "finalize"));
+        keep(finalize, root, "finalize");
         let list = json::member(root, "authorizations");
         if list {
             json::each(list) { a =>
@@ -141,7 +141,7 @@ fn order<I, C>(io: I&, challenges: C&, s: Settings) -> u8[>..] {
     let done = poll(io, ses, order_url, "processing", r);
     guard done == "valid" else { fail(str("the order is ", done, problem_of(r.body))); }
     var certificate_url: u8[..1024] = [];
-    parsed(r.body, "the order") { root => certificate_url.append(text(root, "certificate")); };
+    parsed(r.body, "the order") { root => keep(certificate_url, root, "certificate"); };
     guard certificate_url.len > 0 else { fail("the valid order has no certificate URL"); }
     post(io, ses, certificate_url, "", r);
     expect(r, 200, 200, "the certificate");
@@ -213,14 +213,14 @@ fn authorize<I, C>(io: I&, challenges: C&, ses: Session&, url: const u8[:], r: R
     var challenge: u8[..1024] = [];
     var token: u8[..256] = [];
     parsed(r.body, url) { root =>
-        status.append(text(root, "status"));
-        name.append(text(json::member(root, "identifier"), "value"));
+        keep(status, root, "status");
+        keep(name, json::member(root, "identifier"), "value");
         let list = json::member(root, "challenges");
         if list {
             json::each(list) { c =>
                 if text(c, "type") == "tls-alpn-01" && challenge.len == 0 {
-                    challenge.append(text(c, "url"));
-                    token.append(text(c, "token"));
+                    keep(challenge, c, "url");
+                    keep(token, c, "token");
                 }
             };
         }
@@ -276,7 +276,7 @@ fn poll<I>(io: I&, ses: Session&, url: const u8[:], pending: const u8[:], r: Res
         post(io, ses, url, "", r);
         expect(r, 200, 200, url);
         status.clear();
-        parsed(r.body, url) { root => status.append(text(root, "status")); };
+        parsed(r.body, url) { root => keep(status, root, "status"); };
         guard status == pending else { return status; }
         wait(io, if r.retry_after > 0 { min(r.retry_after, MAX_POLL_WAIT) } else { POLL_WAIT });
     }
@@ -348,4 +348,12 @@ fn parsed<F>(body: const u8[:], what: const u8[:]) {
 fn text(n: json::Node?, key: const u8[:]) -> const u8[:] {
     let s, ok = json::as_string(json::member(n, key));
     return if ok { s } else { "" };
+}
+
+// Appends the string member key of n to out, a limited array, or fails when
+// it doesn't fit: past its capacity, append would end the program.
+fn keep<B>(out: B&, n: json::Node?, key: const u8[:]) {
+    let s = text(n, key);
+    guard out.len + s.len <= out.cap else { fail(str("the CA's ", key, " is longer than ", out.cap, " bytes")); }
+    out.append(s);
 }

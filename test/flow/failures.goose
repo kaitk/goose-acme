@@ -1,6 +1,7 @@
 // The flow's failures against the fake CA: nonces refused as bad and retried,
 // a challenge the CA finds invalid, an order the CA refuses, a CA that can't
-// be reached, no domains, and a cached certificate that can't be read.
+// be reached, members longer than the flow keeps, no domains, and a cached
+// certificate that can't be read.
 import std;
 import os;
 import hash from "github.com/kaitk/goose-hash@v0.0.6";
@@ -53,6 +54,13 @@ fn main() {
         var ca = fake::ca(site);
         attempt("no CA there", ca, site, acme::Settings { directory: "https://elsewhere.test/dir", domains: one, .. });
         attempt("no domains", ca, site, acme::Settings { directory: fake::DIRECTORY, .. });
+    }
+    for member in ["newNonce", "newOrder", "finalize", "value", "url", "token", "status", "certificate"] {
+        var site = fake::Site { .. };
+        var ca = fake::ca(site);
+        ca.authorized = member == "certificate";
+        ca.long.append(member);
+        attempt(str("a ", member, " of over 2,000 bytes"), ca, site, s);
     }
     {
         let dir = str(resource_dir(), "flow-failures-cache");
