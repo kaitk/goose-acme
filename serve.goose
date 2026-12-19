@@ -51,24 +51,24 @@ let ACME_TLS = "acme-tls/1";
 // commas, "h2,http/1.1" when empty. The lane waits for workers to join, or 5
 // seconds, before its first order, so that each can answer its challenges.
 struct Plan {
-    directory: u8[..1024],
-    contacts: u8[..1024],
+    directory:    u8[..1024],
+    contacts:     u8[..1024],
     certificates: u8[..4096],
-    cache: u8[..1024],
-    autocert: bool = false,
-    eab_kid: u8[..256],
-    eab_key: u8[..256],
-    ca: u8[..16384],
-    protocols: u8[..128],
-    workers: i64 = 0,
+    cache:        u8[..1024],
+    autocert:     bool = false,
+    eab_kid:      u8[..256],
+    eab_key:      u8[..256],
+    ca:           u8[..16384],
+    protocols:    u8[..128],
+    workers:      i64 = 0,
 }
 
 // What each worker gets: the context its connections are accepted from, and
 // the lane's address. Flat, for http::run.
 struct Service {
-    base: tls::Context,
-    lane: http::MailAddress,
-    box: http::Box,
+    base:   tls::Context,
+    lane:   http::MailAddress,
+    box:    http::Box,
     thread: i64 = 0,
 }
 
@@ -96,8 +96,8 @@ fn serve(p: Plan) -> Service, u8[>..] {
     };
     guard names > 0 else { return Service { .. }, str("no certificates in the plan"); }
     guard names <= MOST_NAMES && !long else { return Service { .. }, str("a plan names at most ", MOST_NAMES, " names of up to 253 bytes"); }
-    var cert: u8[>..] = [];
-    var key: u8[>..] = [];
+    var cert: u8[>..]            = [];
+    var key:  u8[>..]            = [];
     var only: (const u8[:])[>..] = [];
     only.push(first);
     let failed = tls::run() {
@@ -127,14 +127,14 @@ fn stop(service: Service) {
 // lane, for http::tls_server.
 
 struct Choice {
-    name: u8[..256],
-    cert: tls::Context,
+    name:      u8[..256],
+    cert:      tls::Context,
     challenge: tls::Context,
 }
 
 // Fixed-size, as http::TlsServerOf holds it: a plan names at most MOST_NAMES.
 struct Chooser {
-    box: http::Box,
+    box:     http::Box,
     choices: Choice[..32],
 }
 
@@ -142,19 +142,19 @@ let MOST_NAMES = 32;
 
 // What the lane mails a worker: a context for a name.
 struct Grant {
-    ctx: tls::Context,
+    ctx:  tls::Context,
     name: u8[..256],
 }
 
 struct Seat { to: http::MailAddress }
 
-let JOIN: i32 = 1;
-let CERT: i32 = 2;
-let CHALLENGE: i32 = 3;
+let JOIN:          i32 = 1;
+let CERT:          i32 = 2;
+let CHALLENGE:     i32 = 3;
 let CHALLENGE_END: i32 = 4;
-let LANE_SLOTS: i32 = 256;
+let LANE_SLOTS:    i32 = 256;
 let CHOOSER_SLOTS: i32 = 128;
-let GRANT_SIZE: i32 = 512;
+let GRANT_SIZE:    i32 = 512;
 
 // The worker's TLS server, whose chooser joins the lane: call it in the
 // worker's thread, before its loop.
@@ -244,9 +244,9 @@ fn grant(c: Chooser&, tag: i32, g: Grant) {
 // A certificate the lane keeps: its names, the context it serves, when to
 // try for a new one, and how many tries in a row have failed.
 struct Held {
-    names: u8[..1024],
-    ctx: tls::Context,
-    next: i64 = 0,
+    names:    u8[..1024],
+    ctx:      tls::Context,
+    next:     i64 = 0,
     failures: i64 = 0,
 }
 
@@ -331,7 +331,7 @@ fn settings_of(p: const Plan&, names: const u8[:], contacts: (const u8[:])[>..]&
 // from its renewal time, or now without one.
 fn load(p: const Plan&, h: Held&, now: i64) {
     var contacts: (const u8[:])[>..] = [];
-    var domains: (const u8[:])[>..] = [];
+    var domains:  (const u8[:])[>..] = [];
     let s = settings_of(p, h.names, contacts, domains);
     h.next = now;
     let failed = run() {
@@ -348,7 +348,7 @@ fn load(p: const Plan&, h: Held&, now: i64) {
 
 fn obtain(p: const Plan&, h: Held&, seats: Seats&) {
     var contacts: (const u8[:])[>..] = [];
-    var domains: (const u8[:])[>..] = [];
+    var domains:  (const u8[:])[>..] = [];
     let s = settings_of(p, h.names, contacts, domains);
     var not_after = 0;
     var renew_at = 0;

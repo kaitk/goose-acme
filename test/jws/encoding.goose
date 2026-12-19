@@ -17,8 +17,8 @@ fn b64url(data: const u8[:]) -> u8[>..] {
 
 // The protected header of a flattened JWS, decoded.
 fn header(jws: const u8[:]) -> u8[>..] {
-    var doc: json::Node[>..] = [];
-    var decoded: u8[>..] = [];
+    var doc:     json::Node[>..] = [];
+    var decoded: u8[>..]         = [];
     let root, err = json::parse(jws, doc, decoded);
     let p, ok = json::as_string(json::member(root, "protected"));
     var t: u8[>..] = [];

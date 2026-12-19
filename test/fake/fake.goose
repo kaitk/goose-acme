@@ -28,13 +28,13 @@ struct Ca {
     // Scenarios: refuse this many good nonces as bad; fail every challenge;
     // start with every authorization valid; refuse the order; give 2,000
     // bytes for each member of this name.
-    bad_nonces: i64 = 0,
+    bad_nonces:     i64  = 0,
     fail_challenge: bool = false,
-    authorized: bool = false,
-    refuse_order: bool = false,
-    long: u8[..32],
+    authorized:     bool = false,
+    refuse_order:   bool = false,
+    long:           u8[..32],
     // The account: its JWK, and how many accounts were made.
-    jwk: u8[..256],
+    jwk:      u8[..256],
     accounts: i64 = 0,
     // External account binding: when eab_kid is set, a new account must be
     // bound to it with eab_key, the HMAC key's bytes.
@@ -42,12 +42,12 @@ struct Ca {
     eab_key: u8[..64],
     // The order: its names, newline-separated; the names validated; the
     // names whose challenge failed; polls left before a challenge is valid.
-    domains: u8[..512],
-    valid: u8[..512],
-    invalid: u8[..512],
-    processing: i64 = 0,
-    finalized: bool = false,
-    cert: u8[..8192],
+    domains:    u8[..512],
+    valid:      u8[..512],
+    invalid:    u8[..512],
+    processing: i64  = 0,
+    finalized:  bool = false,
+    cert:       u8[..8192],
 }
 
 fn ca(site: Site&) -> Ca { Ca { site: site, .. } }
@@ -137,8 +137,8 @@ fn answer(c: Ca&, method: const u8[:], url: const u8[:], body: const u8[:], r: a
     guard method == "POST" else { problem(c, r, 405, "malformed", "method"); return; }
 
     // The JWS: its protected header, and its payload.
-    var doc: json::Node[>..] = [];
-    var decoded: u8[>..] = [];
+    var doc:     json::Node[>..] = [];
+    var decoded: u8[>..]         = [];
     let root, err = json::parse(body, doc, decoded);
     guard root else { problem(c, r, 400, "malformed", "not JSON"); return; }
     let p64, p_ok = json::as_string(json::member(root, "protected"));
@@ -150,8 +150,8 @@ fn answer(c: Ca&, method: const u8[:], url: const u8[:], body: const u8[:], r: a
     guard p_ok && b_ok && s_ok && h_ok && y_ok && g_ok && signature.len == 64 else {
         problem(c, r, 400, "malformed", "not a flattened JWS"); return;
     }
-    var hdoc: json::Node[>..] = [];
-    var hdecoded: u8[>..] = [];
+    var hdoc:     json::Node[>..] = [];
+    var hdecoded: u8[>..]         = [];
     let h, herr = json::parse(header, hdoc, hdecoded);
     guard h else { problem(c, r, 400, "malformed", "the protected header"); return; }
     let alg, a_ok = json::as_string(json::member(h, "alg"));
@@ -169,8 +169,8 @@ fn answer(c: Ca&, method: const u8[:], url: const u8[:], body: const u8[:], r: a
 
     if path == "/account" {
         guard jwk && !k_ok else { problem(c, r, 400, "malformed", "newAccount takes a jwk"); return; }
-        var pdoc: json::Node[>..] = [];
-        var pdecoded: u8[>..] = [];
+        var pdoc:     json::Node[>..] = [];
+        var pdecoded: u8[>..]         = [];
         let pl, perr = json::parse(payload, pdoc, pdecoded);
         let tos, t_ok = json::as_bool(json::member(pl, "termsOfServiceAgreed"));
         guard t_ok && tos else { problem(c, r, 400, "malformed", "terms not agreed"); return; }
@@ -196,8 +196,8 @@ fn answer(c: Ca&, method: const u8[:], url: const u8[:], body: const u8[:], r: a
 
     if path == "/order" {
         if c.refuse_order { problem(c, r, 403, "rejectedIdentifier", "the test refuses it"); return; }
-        var pdoc: json::Node[>..] = [];
-        var pdecoded: u8[>..] = [];
+        var pdoc:     json::Node[>..] = [];
+        var pdecoded: u8[>..]         = [];
         let pl, perr = json::parse(payload, pdoc, pdecoded);
         let ids = json::member(pl, "identifiers");
         guard ids else { problem(c, r, 400, "malformed", "no identifiers"); return; }
@@ -245,8 +245,8 @@ fn answer(c: Ca&, method: const u8[:], url: const u8[:], body: const u8[:], r: a
         return;
     }
     if path == "/finalize/1" {
-        var pdoc: json::Node[>..] = [];
-        var pdecoded: u8[>..] = [];
+        var pdoc:     json::Node[>..] = [];
+        var pdecoded: u8[>..]         = [];
         let pl, perr = json::parse(payload, pdoc, pdecoded);
         let csr64, ok = json::as_string(json::member(pl, "csr"));
         let csr, csr_ok = unbase64url(csr64);
@@ -284,8 +284,8 @@ fn binding(c: Ca&, eab: json::Node?, url: const u8[:], x: const u8[:], y: const 
     let payload, y_ok = unbase64url(b64);
     let signature, g_ok = unbase64url(s64);
     guard p_ok && b_ok && s_ok && h_ok && y_ok && g_ok else { return str("not a flattened JWS"); }
-    var hdoc: json::Node[>..] = [];
-    var hdecoded: u8[>..] = [];
+    var hdoc:     json::Node[>..] = [];
+    var hdecoded: u8[>..]         = [];
     let h, herr = json::parse(header, hdoc, hdecoded);
     let alg, a_ok = json::as_string(json::member(h, "alg"));
     let kid, k_ok = json::as_string(json::member(h, "kid"));
@@ -293,8 +293,8 @@ fn binding(c: Ca&, eab: json::Node?, url: const u8[:], x: const u8[:], y: const 
     guard a_ok && alg == "HS256" && k_ok && kid == c.eab_kid && u_ok && hurl == url && !json::member(h, "nonce") else {
         return str("the binding's header");
     }
-    var pdoc: json::Node[>..] = [];
-    var pdecoded: u8[>..] = [];
+    var pdoc:     json::Node[>..] = [];
+    var pdecoded: u8[>..]         = [];
     let jwk, perr = json::parse(payload, pdoc, pdecoded);
     let jx, jx_ok = json::as_string(json::member(jwk, "x"));
     let jy, jy_ok = json::as_string(json::member(jwk, "y"));

@@ -31,14 +31,14 @@ let MAX_POLL_WAIT = 60;
 // A session with the CA: the directory's URLs, the account, and the nonce for
 // the next request.
 struct Session {
-    new_nonce: u8[..1024],
+    new_nonce:   u8[..1024],
     new_account: u8[..1024],
-    new_order: u8[..1024],
-    key: tls::Key,
-    jwk: u8[..256],
-    thumbprint: u8[..64],
-    kid: u8[..1024],
-    nonce: u8[..256],
+    new_order:   u8[..1024],
+    key:         tls::Key,
+    jwk:         u8[..256],
+    thumbprint:  u8[..64],
+    kid:         u8[..1024],
+    nonce:       u8[..256],
 }
 
 // The certificate s.cache holds for s.domains from s.directory, and when to
@@ -104,8 +104,8 @@ fn order<I, C>(io: I&, challenges: C&, s: Settings) -> u8[>..] {
     guard r.location.len > 0 else { fail("newOrder gave no order URL"); }
     var order_url: u8[..1024] = [];
     order_url.append(r.location);
-    var finalize: u8[..1024] = [];
-    var authorizations: u8[>..] = [];
+    var finalize:       u8[..1024] = [];
+    var authorizations: u8[>..]    = [];
     parsed(r.body, "newOrder") { root =>
         keep(finalize, root, "finalize");
         let list = json::member(root, "authorizations");
@@ -124,7 +124,7 @@ fn order<I, C>(io: I&, challenges: C&, s: Settings) -> u8[>..] {
     let status = poll(io, ses, order_url, "processing", r);
     guard status == "ready" else { fail(str("the order is ", status, problem_of(r.body))); }
     var key_pem: u8[>..] = [];
-    var csr: u8[>..] = [];
+    var csr:     u8[>..] = [];
     let failed = tls::run() {
         let k = tls::key_generate(tls::P256);
         key_pem.append(tls::key_pem(k));
@@ -157,7 +157,7 @@ fn account<I>(io: I&, ses: Session&, s: Settings, r: Response&) {
     var stored: u8[>..] = [];
     let path = account_path(s);
     let have = path.len > 0 && cache_load(path, stored);
-    var xy: u8[>..] = [];
+    var xy:   u8[>..] = [];
     var made: u8[>..] = [];
     let failed = tls::run() {
         if have && s.autocert {
@@ -208,10 +208,10 @@ fn account<I>(io: I&, ses: Session&, s: Settings, r: Response&) {
 fn authorize<I, C>(io: I&, challenges: C&, ses: Session&, url: const u8[:], r: Response&) {
     post(io, ses, url, "", r);
     expect(r, 200, 200, url);
-    var name: u8[..256] = [];
-    var status: u8[..16] = [];
+    var name:      u8[..256]  = [];
+    var status:    u8[..16]   = [];
     var challenge: u8[..1024] = [];
-    var token: u8[..256] = [];
+    var token:     u8[..256]  = [];
     parsed(r.body, url) { root =>
         keep(status, root, "status");
         keep(name, json::member(root, "identifier"), "value");
@@ -232,7 +232,7 @@ fn authorize<I, C>(io: I&, challenges: C&, ses: Session&, url: const u8[:], r: R
     }
 
     let digest = key_authorization_digest(token, ses.thumbprint);
-    var cert: u8[>..] = [];
+    var cert:    u8[>..] = [];
     var key_pem: u8[>..] = [];
     let failed = tls::run() {
         let k = tls::key_generate(tls::P256);
@@ -311,9 +311,9 @@ fn expect(r, lo: i64, hi: i64, what: const u8[:]) {
 
 // ": type detail" from a problem document (RFC 7807), or "".
 fn problem_of(body: const u8[:]) -> u8[>..] {
-    var out: u8[>..] = [];
-    var doc: json::Node[>..] = [];
-    var decoded: u8[>..] = [];
+    var out:     u8[>..]         = [];
+    var doc:     json::Node[>..] = [];
+    var decoded: u8[>..]         = [];
     let root, err = json::parse(body, doc, decoded);
     if root {
         let t = text(root, "type");
@@ -324,9 +324,9 @@ fn problem_of(body: const u8[:]) -> u8[>..] {
 }
 
 fn problem_type(body: const u8[:]) -> u8[..128] {
-    var out: u8[..128] = [];
-    var doc: json::Node[>..] = [];
-    var decoded: u8[>..] = [];
+    var out:     u8[..128]       = [];
+    var doc:     json::Node[>..] = [];
+    var decoded: u8[>..]         = [];
     let root, err = json::parse(body, doc, decoded);
     if root {
         let t = text(root, "type");
@@ -337,8 +337,8 @@ fn problem_type(body: const u8[:]) -> u8[..128] {
 
 // Parses body as JSON and hands its root to F, or fails naming what.
 fn parsed<F>(body: const u8[:], what: const u8[:]) {
-    var doc: json::Node[>..] = [];
-    var decoded: u8[>..] = [];
+    var doc:     json::Node[>..] = [];
+    var decoded: u8[>..]         = [];
     let root, err = json::parse(body, doc, decoded);
     guard root else { fail(str(what, ": ", err)); }
     F(root);

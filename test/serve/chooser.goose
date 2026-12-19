@@ -70,7 +70,7 @@ fn close(c: tls::Conn, s: tls::Conn, cctx: tls::Context) {
 
 fn main() {
     var pcert: u8[>..] = [];
-    var pkey: u8[>..] = [];
+    var pkey:  u8[>..] = [];
     self_signed("a.test", pcert, pkey);
     let base, bok = tls::server(pcert, pkey, ["acme-tls/1"]);
     check::that("the base context, choosing", bok && tls::choose_context(base));
@@ -86,7 +86,7 @@ fn main() {
     close(c0, s0, x0);
 
     var cert1: u8[>..] = [];
-    var key1: u8[>..] = [];
+    var key1:  u8[>..] = [];
     self_signed("a.test", cert1, key1);
     let ctx1, ok1 = tls::server(cert1, key1, ["h2", "http/1.1"]);
     check::that("a certificate's context", ok1);
@@ -104,7 +104,7 @@ fn main() {
 
     print("renewed:");
     var cert2: u8[>..] = [];
-    var key2: u8[>..] = [];
+    var key2:  u8[>..] = [];
     self_signed("a.test", cert2, key2);
     let ctx2, ok2 = tls::server(cert2, key2, ["h2", "http/1.1"]);
     acme::broadcast(seats, acme::CERT, ctx2, "a.test");
@@ -120,9 +120,9 @@ fn main() {
     close(c1, s1, x1);
 
     print("a challenge:");
-    var ccert: u8[>..] = [];
-    var ckey: u8[>..] = [];
-    var digest: u8[32] = [7; 32];
+    var ccert:  u8[>..] = [];
+    var ckey:   u8[>..] = [];
+    var digest: u8[32]  = [7; 32];
     let failed = tls::run() {
         let k = tls::key_generate(tls::P256);
         ccert.append(tls::challenge_certificate(k, "a.test", digest));

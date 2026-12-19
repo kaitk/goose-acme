@@ -34,12 +34,12 @@ let LETS_ENCRYPT_STAGING = "https://acme-staging-v02.api.letsencrypt.org/directo
 // HMAC key in base64url, as the CA gives them.
 struct Settings {
     directory: const u8[:],
-    contacts: const (const u8[:])[:],
-    domains: const (const u8[:])[:],
-    cache: const u8[:] = "",
-    autocert: bool = false,
-    eab_kid: const u8[:] = "",
-    eab_key: const u8[:] = "",
+    contacts:  const (const u8[:])[:],
+    domains:   const (const u8[:])[:],
+    cache:     const u8[:] = "",
+    autocert:  bool        = false,
+    eab_kid:   const u8[:] = "",
+    eab_key:   const u8[:] = "",
 }
 
 // Why certificate failed: the CA's problem document, or the package's own
@@ -63,12 +63,12 @@ fn fail(message) {
 // An HTTP response, as io's exchange gives it: the status, the headers ACME
 // reads, and the body.
 struct Response {
-    status: i64 = 0,
+    status:   i64 = 0,
     location: u8[..1024],
-    nonce: u8[..256],
+    nonce:    u8[..256],
     // Retry-After in seconds; 0 when absent.
     retry_after: i64 = 0,
-    body: u8[>..],
+    body:        u8[>..],
 }
 
 fn reset(r: Response&) {
