@@ -37,7 +37,11 @@ every `.goose` file under its root, and the release's `stdlib/` is there.
 ## Test
 
 `scripts/test.sh` first runs `goose format --check`, which lists the files not in the
-standard layout; `goose format .` rewrites them.
+standard layout; `goose format .` rewrites them. It names each top-level `.goose` file
+and directory but `build/`: `goose format` skips a directory only if it holds a
+`CMakeCache.txt` or its name starts with a dot, so given the root it walks into the
+compiler `scripts/goose.sh` downloads into `build/`, whose packages aren't in the
+layout, and fails in a fresh clone (2026-12-26). `goose format .` has the same trap.
 
 `git config blame.ignoreRevsFile .git-blame-ignore-revs` makes local `git blame` skip the
 formatting commit; GitHub reads the file by itself.

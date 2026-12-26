@@ -24,7 +24,17 @@ step() {
 }
 
 step "goose format --check"
-"$goose" format --check "$root"
+# Each top-level .goose file and directory but build/, where scripts/goose.sh
+# puts the compiler, whose own packages aren't in this layout.
+set --
+for f in "$root"/*; do
+    case $f in
+    "$root/build") ;;
+    *.goose) set -- "$@" "$f" ;;
+    *) if [ -d "$f" ]; then set -- "$@" "$f"; fi ;;
+    esac
+done
+"$goose" format --check "$@"
 
 for f in "$root"/acme.goose "$root"/test/live/*.goose; do
     step "check ${f#"$root"/}"
