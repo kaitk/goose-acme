@@ -130,7 +130,8 @@ fn main() {
         tls::free(k);
     };
     check::eq("errors", failed.len, 0);
-    let started = acme::run() { acme::challenge_start(seats, "a.test", ccert, ckey); };
+    let challenge: acme::Challenge = acme::Challenge.TlsAlpn01 { name: "a.test", certificate: ccert, key: ckey };
+    let started = acme::run() { acme::challenge_start(seats, challenge); };
     check::eq("errors", started.len, 0);
     // A verifying client refuses the challenge's certificate, whose
     // acmeIdentifier extension is critical: the ACME server checks it itself.
@@ -140,7 +141,7 @@ fn main() {
     let c6, s6, x6 = connect(base, chooser, cert2, ["h2", "http/1.1"], "a.test");
     check::that("others still get the certificate", tls::peer_certificate(c6) == cert2);
     close(c6, s6, x6);
-    acme::challenge_end(seats, "a.test");
+    acme::challenge_end(seats, challenge);
     let c7, s7, x7 = connect(base, chooser, pcert, ["acme-tls/1"], "a.test");
     check::that("after the challenge, the base context's placeholder", tls::alpn(s7) == "acme-tls/1" && tls::peer_certificate(c7) == pcert);
     close(c7, s7, x7);

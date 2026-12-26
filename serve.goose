@@ -1,12 +1,12 @@
 // The module acme.serve: a goose-http server that gets and renews its own
 // certificates. A lane thread runs acme::certificate over acme.socket for each
 // certificate the plan names, and mails each worker every context it makes:
-// each certificate as it's issued or renewed, and each TLS-ALPN-01 challenge
-// while the CA checks it. Each worker's chooser takes that mail at the next
-// ClientHello, so new connections get a renewed certificate while open ones
-// keep theirs, and the challenge is answered on the port the server already
-// serves. Only a program that imports this module needs goose-http, which its
-// root file declares at the reference this file names:
+// each certificate as it's issued or renewed, and each challenge while the CA
+// checks it. Each worker's chooser takes that mail at the next ClientHello, so
+// new connections get a renewed certificate while open ones keep theirs, and a
+// TLS-ALPN-01 challenge is answered on the port the server already serves.
+// Only a program that imports this module needs goose-http, which its root file
+// declares at the reference this file names:
 //
 //   import acme from "github.com/kaitk/goose-acme@<tag>";
 //   import http from "github.com/kaitk/goose-http@v0.8.31";
@@ -32,6 +32,16 @@
 // refused: its context offers only acme-tls/1, so a client that offers h2 or
 // http/1.1 gets no_application_protocol, as Go's autocert refuses a name it
 // has no certificate for.
+//
+// The lane tries HTTP-01 when the CA can't validate TLS-ALPN-01, as behind a
+// proxy that ends TLS (acme::Settings). For that the server listens on port 80
+// too, and each worker's handler gives each request to acme::answer first,
+// which answers /.well-known/acme-challenge/<token> from the lane's mail, on
+// whichever listener it came:
+//
+//   let e = http::serve_epoll(cfg, fresh, server) { ev, st, out =>
+//       if ev.kind == http::REQUEST && !acme::answer(server, ev.req, out) { ... }
+//   };
 namespace acme;
 
 import std;
@@ -48,19 +58,24 @@ let ACME_TLS = "acme-tls/1";
 // test CA; without it the lane trusts OpenSSL's store. certificates holds a
 // line for each certificate, its names separated by spaces (plan_certificate);
 // protocols the ALPN names each certificate's context offers, separated by
-// commas, "h2,http/1.1" when empty. The lane waits for workers to join, or 5
-// seconds, before its first order, so that each can answer its challenges.
+// commas, "h2,http/1.1" when empty; the two disable_ flags as in
+// acme::Settings: a server without a plain port 80 that calls acme::answer
+// sets disable_http_challenge. The lane
+// waits for workers to join, or 5 seconds, before its first order, so that
+// each can answer its challenges.
 struct Plan {
-    directory:    u8[..1024],
-    contacts:     u8[..1024],
-    certificates: u8[..4096],
-    cache:        u8[..1024],
-    autocert:     bool = false,
-    eab_kid:      u8[..256],
-    eab_key:      u8[..256],
-    ca:           u8[..16384],
-    protocols:    u8[..128],
-    workers:      i64 = 0,
+    directory:                 u8[..1024],
+    contacts:                  u8[..1024],
+    certificates:              u8[..4096],
+    cache:                     u8[..1024],
+    autocert:                  bool = false,
+    eab_kid:                   u8[..256],
+    eab_key:                   u8[..256],
+    ca:                        u8[..16384],
+    protocols:                 u8[..128],
+    workers:                   i64  = 0,
+    disable_http_challenge:    bool = false,
+    disable_tlsalpn_challenge: bool = false,
 }
 
 // What each worker gets: the context its connections are accepted from, and
@@ -133,9 +148,12 @@ struct Choice {
 }
 
 // Fixed-size, as http::TlsServerOf holds it: a plan names at most MOST_NAMES.
+// answers are the HTTP-01 challenges open, the oldest first: the lane
+// answers one authorization at a time.
 struct Chooser {
     box:     http::Box,
     choices: Choice[..32],
+    answers: Answer[..4],
 }
 
 let MOST_NAMES = 32;
@@ -146,15 +164,25 @@ struct Grant {
     name: u8[..256],
 }
 
+// What the lane mails a worker for HTTP-01: a key authorization as a challenge
+// starts, a token of up to 256 bytes, a dot, and the 43-byte thumbprint; the
+// token as it ends.
+struct Answer { text: u8[..320] }
+
 struct Seat { to: http::MailAddress }
 
-let JOIN:          i32 = 1;
-let CERT:          i32 = 2;
-let CHALLENGE:     i32 = 3;
-let CHALLENGE_END: i32 = 4;
-let LANE_SLOTS:    i32 = 256;
-let CHOOSER_SLOTS: i32 = 128;
-let GRANT_SIZE:    i32 = 512;
+let JOIN:               i32 = 1;
+let CERT:               i32 = 2;
+let CHALLENGE:          i32 = 3;
+let CHALLENGE_END:      i32 = 4;
+let HTTP_CHALLENGE:     i32 = 5;
+let HTTP_CHALLENGE_END: i32 = 6;
+let LANE_SLOTS:         i32 = 256;
+let CHOOSER_SLOTS:      i32 = 128;
+// Holds a Grant or an Answer.
+let GRANT_SIZE: i32 = 512;
+
+let CHALLENGE_PATH = "/.well-known/acme-challenge/";
 
 // The worker's TLS server, whose chooser joins the lane: call it in the
 // worker's thread, before its loop.
@@ -213,9 +241,61 @@ fn host_name(sni: const u8[:], out: u8[..256]&) {
 // for its name, which open connections keep until they close.
 fn take(c: Chooser&) {
     http::mail_take(c.box) { key, tag, bytes =>
-        var g = Grant { .. };
-        if http::mail_value(bytes, g) { grant(c, tag, g); }
+        if tag == HTTP_CHALLENGE || tag == HTTP_CHALLENGE_END {
+            var a = Answer { .. };
+            if http::mail_value(bytes, a) { note(c, tag, a); }
+        } else {
+            var g = Grant { .. };
+            if http::mail_value(bytes, g) { grant(c, tag, g); }
+        }
     };
+}
+
+// Answers req when it asks for an HTTP-01 challenge, at
+// /.well-known/acme-challenge/<token>: 200 with the key authorization while
+// the lane's challenge for the token lasts, 404 otherwise. Returns false,
+// writing nothing, for any other path, which the program serves. Call it at
+// REQUEST, before the program's own routes.
+fn answer(server: http::TlsServerOf<Chooser>&, req: const http::Request&, out: http::Reply) -> bool {
+    let path = http::path_of(req.target);
+    guard starts_with(path, CHALLENGE_PATH) else { return false; }
+    let c .= server.chooser;
+    if http::mail_pending(c.box) { take(c); }
+    let token = path[CHALLENGE_PATH.len..];
+    if (req.method == "GET" || req.method == "HEAD") && is_base64url(token) {
+        for a in c.answers {
+            if token_of(a.text) == token {
+                http::respond(out, 200, "application/octet-stream", a.text);
+                return true;
+            }
+        }
+    }
+    http::respond(out, 404, "text/plain", "no such challenge");
+    return true;
+}
+
+// The token a key authorization begins with, or all of a token.
+fn token_of(text: const u8[:]) -> const u8[:] {
+    let dot = find(text, ".");
+    return if dot >= 0 { text[..dot] } else { text };
+}
+
+// Opens or closes the HTTP-01 challenge for a's token, dropping the oldest
+// when all are open.
+fn note(c: Chooser&, tag: i32, a: Answer) {
+    let token = token_of(a.text);
+    var i = 0;
+    while i < c.answers.len {
+        if token_of(c.answers[i].text) == token { drop_answer(c, i); } else { i++; }
+    }
+    guard tag == HTTP_CHALLENGE else { return; }
+    if c.answers.len == c.answers.cap { drop_answer(c, 0); }
+    c.answers.push(a);
+}
+
+fn drop_answer(c: Chooser&, at: i64) {
+    for j in at..c.answers.len - 1 { c.answers[j] = c.answers[j + 1]; }
+    c.answers.pop();
 }
 
 fn grant(c: Chooser&, tag: i32, g: Grant) {
@@ -324,7 +404,9 @@ fn settings_of(p: const Plan&, names: const u8[:], contacts: (const u8[:])[>..]&
     each_split(p.contacts, '\n') { if it.len > 0 { contacts.push(it); } };
     each_split(names, ' ') { if it.len > 0 { domains.push(it); } };
     return Settings { directory: p.directory, contacts: contacts, domains: domains, cache: p.cache,
-                      autocert: p.autocert, eab_kid: p.eab_kid, eab_key: p.eab_key };
+                      autocert:               p.autocert, eab_kid: p.eab_kid, eab_key: p.eab_key,
+                      disable_http_challenge: p.disable_http_challenge,
+                      disable_tlsalpn_challenge: p.disable_tlsalpn_challenge };
 }
 
 // Serves h's cached certificate while it's valid, and tries for a new one
@@ -399,13 +481,35 @@ fn days(seconds: i64) -> u8[>..] {
     return str(max(seconds, 0), " s");
 }
 
-fn acme::challenge_start(seats: const acme::Seats&, name, cert: const u8[:], key: const u8[:]) {
-    let ctx, ok = tls::server(cert, key, [acme::ACME_TLS]);
-    guard ok else { acme::fail(str("a context for the challenge for ", name, ": ", tls::error_text())); }
-    acme::broadcast(seats, acme::CHALLENGE, ctx, name);
-    tls::free(ctx);
+fn acme::challenge_start(seats: const acme::Seats&, c) {
+    match c {
+        TlsAlpn01 t => {
+            let ctx, ok = tls::server(t.certificate, t.key, [acme::ACME_TLS]);
+            guard ok else { acme::fail(str("a context for the challenge for ", t.name, ": ", tls::error_text())); }
+            acme::broadcast(seats, acme::CHALLENGE, ctx, t.name);
+            tls::free(ctx);
+        },
+        Http01 h => { acme::tell(seats, acme::HTTP_CHALLENGE, h.key_authorization); },
+    }
 }
 
-fn acme::challenge_end(seats: const acme::Seats&, name: const u8[:]) {
-    acme::broadcast(seats, acme::CHALLENGE_END, tls::Context { .. }, name);
+fn acme::challenge_end(seats: const acme::Seats&, c: acme::Challenge) {
+    match c {
+        TlsAlpn01 t => { acme::broadcast(seats, acme::CHALLENGE_END, tls::Context { .. }, t.name); },
+        Http01 h => { acme::tell(seats, acme::HTTP_CHALLENGE_END, h.token); },
+    }
+}
+
+// Mails every seat an HTTP-01 challenge's text, and logs how many workers that
+// still run miss it, their boxes full.
+fn tell(seats: const Seats&, tag: i32, text: const u8[:]) {
+    var a = Answer { .. };
+    a.text.append(text);
+    var missed = 0;
+    for s in seats.list {
+        if http::mail_send_value(s.to, tag, a) != http::SENT && http::mail_live(s.to) { missed++; }
+    }
+    guard missed > 0 else { return; }
+    write_stderr(str("ACME: ", missed, " of ", seats.list.len, " workers missed the ",
+                     if tag == HTTP_CHALLENGE { "start" } else { "end" }, " of an HTTP-01 challenge\n"));
 }

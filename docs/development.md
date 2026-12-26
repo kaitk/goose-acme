@@ -3,7 +3,7 @@
 The package is Goose with a few lines of C, `shim/mode.c`, which `goose build`
 compiles. It imports goose-tls, whose C needs OpenSSL 3.0 or later, and goose-hash, whose
 C `goose build` compiles too. The tests and the Pebble run have passed on macOS on arm64
-(2026-10-22); they haven't run on Linux or Windows yet.
+(2026-10-22) and on Linux x86_64 (2026-12-26); they haven't run on Windows yet.
 
 ## Toolchain
 
@@ -62,8 +62,9 @@ python3 test/run_tests.py --bless order    # rewrite test/expected/order.out
 
 The areas:
 
-- `test/jws/`: base64url, the JWK and its thumbprint, a key authorization's digest, and
-  a signed request's protected header with a JWK and with an account URL.
+- `test/jws/`: base64url, the JWK and its thumbprint, a key authorization and its
+  digest, which tokens are base64url, and a signed request's protected header with a
+  JWK and with an account URL.
 - `test/der/`: certificate dates in UTCTime and GeneralizedTime, from certificates
   made with `openssl req -x509` (`test/data/utc.pem` and `generalized.pem`), and PEM.
 - `test/cache/`: the cache's file names against rustls-acme's, and its modes.
@@ -73,10 +74,18 @@ The areas:
   that can't be read (`failures`); a cache rustls-acme wrote, its account key made
   by ring (`rustls`, below); and a cache Go's autocert wrote, renewed and rewritten in
   its layout, and an account bound with EAB, and the binding's failures (`autocert`,
-  below).
+  below); the fallback from each challenge type to the other, when the CA finds one
+  invalid or doesn't offer it, and either or both turned off (`fallback`); and HTTP-01 for
+  two names, the key authorization checked against the
+  account's thumbprint, an invalid challenge, and hostile tokens: a path that climbs
+  out, a slash, a dot, padding, escapes, control bytes, and one past 256 bytes
+  (`http01`).
 - `test/serve/`: `acme.serve`'s chooser in one thread, fed the lane's mail: a name's
   certificate with h2, a renewal while an open connection keeps the old one, a
-  challenge while it lasts, and refusals.
+  challenge while it lasts, and refusals (`chooser`); and `acme::answer` for HTTP-01:
+  the key authorization while its challenge lasts, other paths left to the program,
+  404 for other methods and for hostile or escaped tokens, and the oldest of five open
+  challenges dropped (`answer`).
 - `test/socket/`: a program that imports `acme.socket` and calls nothing that can fail,
   which must build ([findings](goose-findings.md)).
 - `test/compile/`: `// error:` fixtures, programs that must not compile:
@@ -111,7 +120,7 @@ machine, and checks each one's output against `test/expected/<name>.out`:
 
 ```sh
 scripts/pebble.sh
-scripts/pebble.sh --record    # write test/expected/pebble.out and serve.out
+scripts/pebble.sh --record    # write test/expected/pebble.out, serve.out, serve_fallback.out
 ```
 
 The first run builds Pebble and `pebble-challtestsrv` at the version the script names
@@ -127,7 +136,8 @@ script starts:
   `PEBBLE_VA_NOSLEEP=1` and `PEBBLE_WFE_NONCEREJECT=0`, so the run neither waits nor
   meets a random `badNonce`.
 
-`test/live/pebble.goose` gets a certificate for `acme.test` and `www.acme.test`, gets
+`test/live/pebble.goose` gets a certificate for `acme.test` and `www.acme.test`, trying
+HTTP-01 first, which nothing answers, and falling back to TLS-ALPN-01, gets
 it again from the cache, waits for its renewal time, about 20 seconds, and renews it
 with the cached account.
 
@@ -138,6 +148,13 @@ themselves, for a certificate each for `acme.test` and `www.acme.test`, its acco
 bound with EAB and its cache in autocert's layout. A client checks each name's
 certificate, h2 and HTTP/1.1 by ALPN, a refused name, and a request; then the program
 waits, up to 40 seconds, for a new connection to get the renewed certificate.
+
+Against the same Pebble, `test/live/serve_fallback.goose` serves TLS on `127.0.0.1:5003`
+with `acme.serve`. Nothing listens on 5001 then, so TLS-ALPN-01 fails, and the lane falls
+back to HTTP-01, which the server answers through `acme::answer` on `127.0.0.1:5002`, where
+Pebble validates it, for one certificate for `acme.test` and `www.acme.test`. A client
+checks the certificate for both names, a plain request, and a token with no challenge; then
+the program waits, up to 40 seconds, for the renewed certificate.
 
 Logs and the caches are in `build/pebble/run/`. The ports must be free.
 

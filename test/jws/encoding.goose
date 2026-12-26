@@ -1,5 +1,6 @@
-// base64url, the account key's JWK and its thumbprint, a key authorization's
-// digest, and a signed request's protected header in both forms. The expected
+// base64url, the account key's JWK and its thumbprint, a key authorization and
+// its digest, which tokens are base64url, and a signed request's protected
+// header in both forms. The expected
 // values were computed with Python's hashlib and base64.
 import std;
 import base64;
@@ -41,8 +42,18 @@ fn main() {
     let jwk = acme::jwk(xy);
     check::text("jwk", jwk, """{"crv":"P-256","kty":"EC","x":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8","y":"ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8"}""");
     check::text("thumbprint", acme::thumbprint(jwk), "0r62zgBj277RicA3LnaBKQ5_9RCDIomrlbpWjO0QTG0");
+    check::text("key authorization", acme::key_authorization("tok", "thumb"), "tok.thumb");
     check::text("key authorization digest", check::hex(acme::key_authorization_digest("tok", "thumb")),
                 "b1803056ba83b553ae259bc01eead20183e812de5f155fc2e1b75238e5bea396");
+    // The public key of RFC 7515's appendix A.3, its thumbprint computed with
+    // Python's hashlib, and a token of RFC 8555's section 8.3.
+    let example = acme::jwk("\x7f\xcd\xce\x27\x70\xf6\xc4\x5d\x41\x83\xcb\xee\x6f\xdb\x4b\x7b\x58\x07\x33\x35\x7b\xe9\xef\x13\xba\xcf\x6e\x3c\x7b\xd1\x54\x45\xc7\xf1\x44\xcd\x1b\xbd\x9b\x7e\x87\x2c\xdf\xed\xb9\xee\xb9\xf4\xb3\x69\x5d\x6e\xa9\x0b\x24\xad\x8a\x46\x23\x28\x85\x88\xe5\xad");
+    check::text("a whole key authorization",
+                acme::key_authorization("LoqXcYV8q5ONbJQxbmR7SCTNo3tiAXDfowyjxAjEuX0", acme::thumbprint(example)),
+                "LoqXcYV8q5ONbJQxbmR7SCTNo3tiAXDfowyjxAjEuX0.oKIywvGUpTVTyxMQ3bwIIeQUudfr_CkLMjCE19ECD-U");
+    for t in ["AZaz09-_", "a", "", "a.b", "a/b", "a+b", "YQ==", "a b", "%41", "a\x00b", "a\xffb", "a\nb"] {
+        print("base64url token \"", check::hex(t), "\": ", acme::is_base64url(t));
+    }
 
     var key = tls::Key { .. };
     let failed = tls::run() { key = tls::key_generate(tls::P256); };

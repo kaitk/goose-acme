@@ -1,0 +1,39 @@
+the chooser's box: ok
+before any challenge:
+GET /.well-known/acme-challenge/tok1: HTTP/1.1 404 Not Found, "no such challenge"
+GET /: left to the program, writing nothing: ok
+GET /.well-known/acme-challengeX: left to the program, writing nothing: ok
+GET /.well-known/other: left to the program, writing nothing: ok
+a challenge:
+GET /.well-known/acme-challenge/tok1: HTTP/1.1 200 OK, "tok1.thumb"
+HEAD /.well-known/acme-challenge/tok1: HTTP/1.1 200 OK, ""
+GET /.well-known/acme-challenge/tok1?x=1: HTTP/1.1 200 OK, "tok1.thumb"
+GET http://a.test/.well-known/acme-challenge/tok1: HTTP/1.1 200 OK, "tok1.thumb"
+POST /.well-known/acme-challenge/tok1: HTTP/1.1 404 Not Found, "no such challenge"
+DELETE /.well-known/acme-challenge/tok1: HTTP/1.1 404 Not Found, "no such challenge"
+GET /.well-known/acme-challenge/: HTTP/1.1 404 Not Found, "no such challenge"
+GET /.well-known/acme-challenge/tok: HTTP/1.1 404 Not Found, "no such challenge"
+GET /.well-known/acme-challenge/tok12: HTTP/1.1 404 Not Found, "no such challenge"
+GET /.well-known/acme-challenge/TOK1: HTTP/1.1 404 Not Found, "no such challenge"
+GET /.well-known/acme-challenge/tok1/: HTTP/1.1 404 Not Found, "no such challenge"
+GET /.well-known/acme-challenge/tok1.thumb: HTTP/1.1 404 Not Found, "no such challenge"
+GET /.well-known/acme-challenge/%74ok1: HTTP/1.1 404 Not Found, "no such challenge"
+GET /.well-known/acme-challenge/../tok1: HTTP/1.1 404 Not Found, "no such challenge"
+GET /.well-known/acme-challenge/tok1%00: HTTP/1.1 404 Not Found, "no such challenge"
+GET /.well-known/acme-challenge/./tok1: HTTP/1.1 404 Not Found, "no such challenge"
+GET /.well-known/acme-challenge/tok1 : HTTP/1.1 404 Not Found, "no such challenge"
+GET /x/.well-known/acme-challenge/tok1: left to the program, writing nothing: ok
+two at once, and one ended:
+GET /.well-known/acme-challenge/tok1: HTTP/1.1 404 Not Found, "no such challenge"
+GET /.well-known/acme-challenge/tok2: HTTP/1.1 200 OK, "tok2.thumb"
+the same token again, replacing its own:
+GET /.well-known/acme-challenge/tok2: HTTP/1.1 200 OK, "tok2.other"
+open: 1
+five open, the oldest dropped:
+GET /.well-known/acme-challenge/tok2: HTTP/1.1 404 Not Found, "no such challenge"
+GET /.well-known/acme-challenge/tok3: HTTP/1.1 200 OK, "tok3.thumb"
+GET /.well-known/acme-challenge/tok6: HTTP/1.1 200 OK, "tok6.thumb"
+open: 4
+a certificate's mail on the way, taken too:
+GET /.well-known/acme-challenge/tok6: HTTP/1.1 404 Not Found, "no such challenge"
+choices: 1

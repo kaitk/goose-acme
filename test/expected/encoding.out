@@ -9,7 +9,21 @@ base64url "fbff": -_8
 base64url "fbefbe": ----
 jwk: {"crv":"P-256","kty":"EC","x":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8","y":"ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8"}
 thumbprint: 0r62zgBj277RicA3LnaBKQ5_9RCDIomrlbpWjO0QTG0
+key authorization: tok.thumb
 key authorization digest: b1803056ba83b553ae259bc01eead20183e812de5f155fc2e1b75238e5bea396
+a whole key authorization: LoqXcYV8q5ONbJQxbmR7SCTNo3tiAXDfowyjxAjEuX0.oKIywvGUpTVTyxMQ3bwIIeQUudfr_CkLMjCE19ECD-U
+base64url token "415a617a30392d5f": true
+base64url token "61": true
+base64url token "": false
+base64url token "612e62": false
+base64url token "612f62": false
+base64url token "612b62": false
+base64url token "59513d3d": false
+base64url token "612062": false
+base64url token "253431": false
+base64url token "610062": false
+base64url token "61ff62": false
+base64url token "610a62": false
 key errors: 0
 with the key: {"alg":"ES256","jwk":{"crv":"P-256","kty":"EC","x":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8","y":"ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8"},"nonce":"n1","url":"https://ca.test/account"}
 with the account: {"alg":"ES256","kid":"https://ca.test/acct/1","nonce":"n\"2","url":"https://ca.test/order"}

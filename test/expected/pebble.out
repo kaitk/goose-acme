@@ -1,5 +1,6 @@
+an HTTP-01 challenge for acme.test, left unanswered
 errors: 0
-a certificate: ok
+a certificate, by falling back to TLS-ALPN-01: ok
 lasting Pebble's 30 seconds: ok
 with its issuer: ok
 a server context from it, the key matching: ok

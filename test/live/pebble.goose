@@ -1,5 +1,6 @@
-// A certificate from Pebble over acme.socket, its TLS-ALPN-01 challenges
-// answered by scripts/challenge.py from the files this program writes; then
+// A certificate from Pebble over acme.socket: HTTP-01 first, which nothing
+// answers, then TLS-ALPN-01 in a new order, its challenges answered by
+// scripts/challenge.py from the files this program writes; then
 // the same certificate from the cache, and, once it is due, a new one with
 // the cached account. scripts/pebble.sh runs it, with Pebble's certificates
 // lasting 30 seconds, and passes the settings below in the environment.
@@ -16,14 +17,25 @@ import check from "../check/";
 // identifier, for scripts/challenge.py to serve.
 struct Files { dir: u8[..1024] }
 
-fn acme::challenge_start(f: Files&, name: const u8[:], cert: const u8[:], key: const u8[:]) {
-    write_file(str(f.dir, "/", name, ".key"), key);
-    write_file(str(f.dir, "/", name, ".crt"), cert);
+// Nothing answers HTTP-01 on port 5002, so the CA finds that invalid.
+fn acme::challenge_start(f: Files&, c: acme::Challenge) {
+    match c {
+        TlsAlpn01 t => {
+            write_file(str(f.dir, "/", t.name, ".key"), t.key);
+            write_file(str(f.dir, "/", t.name, ".crt"), t.certificate);
+        },
+        Http01 h => { print("an HTTP-01 challenge for ", h.name, ", left unanswered"); },
+    }
 }
 
-fn acme::challenge_end(f: Files&, name: const u8[:]) {
-    delete_file(str(f.dir, "/", name, ".crt"));
-    delete_file(str(f.dir, "/", name, ".key"));
+fn acme::challenge_end(f: Files&, c: acme::Challenge) {
+    match c {
+        TlsAlpn01 t => {
+            delete_file(str(f.dir, "/", t.name, ".crt"));
+            delete_file(str(f.dir, "/", t.name, ".key"));
+        },
+        Http01 h => {},
+    }
 }
 
 fn setting(name: const u8[:]) -> u8[>..] {
@@ -43,6 +55,7 @@ fn main() {
     let domains = ["acme.test", "www.acme.test"];
     let s = acme::Settings { directory: directory, contacts: contacts, domains: domains, cache: cache };
 
+    acme::preferred_challenge = acme::HTTP_01;
     var first: u8[>..] = [];
     var renew_at = 0;
     let failed = acme::run() {
@@ -55,7 +68,7 @@ fn main() {
     for e in failed { print("error: ", e.message); }
     check::eq("errors", failed.len, 0);
     let from, to, ok = acme::validity(acme::chain_of(first));
-    check::that("a certificate", ok && first.len > 0);
+    check::that("a certificate, by falling back to TLS-ALPN-01", ok && first.len > 0 && acme::preferred_challenge == acme::TLS_ALPN_01);
     check::that("lasting Pebble's 30 seconds", to - from >= 29 && to - from <= 31);
     check::that("with its issuer", find(acme::chain_of(first)[100..], "-----BEGIN CERTIFICATE-----") > 0);
     let ctx, loads = tls::server(acme::chain_of(first), acme::key_of(first), ["http/1.1"]);

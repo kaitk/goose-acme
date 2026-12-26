@@ -2,14 +2,19 @@
 # Runs the programs in test/live/ against Pebble, Let's Encrypt's test CA, on
 # this machine: Pebble on 127.0.0.1:14000, and pebble-challtestsrv as its DNS
 # on 127.0.0.1:8053, answering every name with 127.0.0.1. Pebble validates
-# TLS-ALPN-01 on 127.0.0.1:5001, and its certificates last 30 seconds, so each
-# program renews one; the run takes about a minute and a half.
+# TLS-ALPN-01 on 127.0.0.1:5001 and HTTP-01 on 127.0.0.1:5002, and its
+# certificates last 30 seconds, so each program renews one; the run takes
+# about two minutes.
 #
 # - test/live/pebble.goose, with scripts/challenge.py answering TLS-ALPN-01
-#   on port 5001 from the files the program writes.
+#   on port 5001 from the files the program writes, after HTTP-01, which
+#   nothing answers, fails.
 # - test/live/serve.goose, a goose-http server on port 5001 that answers
 #   its challenges itself (acme.serve), with Pebble started again to require
 #   external account binding, with the key below.
+# - test/live/serve_fallback.goose, a goose-http server whose TLS is on 5003,
+#   so that TLS-ALPN-01 fails and it falls back to HTTP-01, which it answers
+#   on port 5002 itself (acme.serve), against the same Pebble.
 #
 # Each program's output must be test/expected/<name>.out.
 #
@@ -134,5 +139,9 @@ start_pebble true
 mkdir -p "$work/run/serve-cache"
 run_live serve PEBBLE_DIRECTORY=https://localhost:14000/dir PEBBLE_CA="$ca" \
     PEBBLE_ROOTS=https://localhost:15000/roots/0 ACME_CACHE="$work/run/serve-cache" \
+    EAB_KID="$eab_kid" EAB_KEY="$eab_key"
+fallback_cache=$(mktemp -d "$work/run/fallback-cache.XXXXXX")
+run_live serve_fallback PEBBLE_DIRECTORY=https://localhost:14000/dir PEBBLE_CA="$ca" \
+    PEBBLE_ROOTS=https://localhost:15000/roots/0 ACME_CACHE="$fallback_cache" \
     EAB_KID="$eab_kid" EAB_KEY="$eab_key"
 echo "== pebble: passed"

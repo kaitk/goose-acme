@@ -1,0 +1,8 @@
+serve: 
+Pebble's root: ok
+a certificate, its HTTP-01 challenges answered by the server: ok
+the same for www.acme.test: ok
+the plain port's other paths, the program's: 200 hello
+a token with no challenge: 404 no such challenge
+the cache, an account and the certificate: ok
+renewed while serving, without a restart: ok

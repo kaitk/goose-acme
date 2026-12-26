@@ -1,7 +1,7 @@
 // The flow (RFC 8555, section 7): the directory, the account, an order, a
-// TLS-ALPN-01 challenge for each authorization, finalize with a CSR, and the
-// chain. It runs on the program's io and challenges values, through these
-// overloads:
+// TLS-ALPN-01 or HTTP-01 challenge for each authorization, finalize with a
+// CSR, and the chain. It runs on the program's io and challenges values,
+// through these overloads:
 //
 //   acme::exchange(io, method, url, body, r: acme::Response&)
 //       one HTTPS request: GET, HEAD, or a POST of body as JOSE; the response
@@ -9,10 +9,11 @@
 //       over goose-http's http.client)
 //   acme::wait(io, seconds)        before polling a status again
 //   acme::now(io) -> i64           seconds since the epoch
-//   acme::challenge_start(challenges, name, certificate_pem, key_pem)
-//       answer a TLS-ALPN-01 handshake for name with this certificate, from
-//       now until challenge_end
-//   acme::challenge_end(challenges, name)
+//   acme::challenge_start(challenges, c: acme::Challenge)
+//       serve c from now until challenge_end: a TLS-ALPN-01 handshake with
+//       its certificate, or a GET of /.well-known/acme-challenge/<token> on
+//       port 80 with its key authorization
+//   acme::challenge_end(challenges, c: acme::Challenge)
 //
 // Each call is blocking, so the flow runs where blocking is allowed, such as
 // on a lane.
@@ -27,6 +28,24 @@ import tls from "github.com/kaitk/goose-tls@v0.0.11";
 let POLLS = 30;
 let POLL_WAIT = 2;
 let MAX_POLL_WAIT = 60;
+
+let TLS_ALPN_01 = 0;
+let HTTP_01 = 1;
+
+// The challenge type the last certificate was issued through, which the next
+// order tries first. A global is each thread's own (spec §11.2), so a lane
+// keeps its own, and a restart begins again with TLS-ALPN-01.
+var preferred_challenge = TLS_ALPN_01;
+
+// What the program serves while the CA checks it: for TLS-ALPN-01 (RFC 8737)
+// a certificate and its key, as PEM, for a handshake that offers acme-tls/1
+// with name in SNI; for HTTP-01 (RFC 8555, section 8.3) the key
+// authorization, for a GET of /.well-known/acme-challenge/<token> on port 80
+// with name in Host.
+enum Challenge {
+    TlsAlpn01 { name: const u8[:], certificate: const u8[:], key: const u8[:] },
+    Http01 { name: const u8[:], token: const u8[:], key_authorization: const u8[:] },
+}
 
 // A session with the CA: the directory's URLs, the account, and the nonce for
 // the next request.
@@ -66,7 +85,7 @@ fn certificate<I, C>(io: I&, challenges: C&, s: Settings) -> u8[>..], i64 {
         let pem, renew = cached(s);
         if pem.len > 0 && now(io) < renew { return copy(pem), renew; }
     }
-    let pem = order(io, challenges, s);
+    let pem = ordered(io, challenges, s);
     let from, to, ok = validity(chain_of(pem));
     guard ok else { fail("the CA's certificate has no validity that can be read"); }
     if s.cache.len > 0 { cache_store(s.cache, cert_path(s), pem); }
@@ -75,7 +94,33 @@ fn certificate<I, C>(io: I&, challenges: C&, s: Settings) -> u8[>..], i64 {
 
 fn renew_time(from: i64, to: i64) -> i64 { to - (to - from) / 3 }
 
-fn order<I, C>(io: I&, challenges: C&, s: Settings) -> u8[>..] {
+// An order through the challenge type that last succeeded, and when the CA
+// finds that challenge invalid, or offers none of it, a new order through the
+// other, as Caddy does. A type s disables isn't tried.
+fn ordered<I, C>(io: I&, challenges: C&, s: Settings) -> u8[>..] {
+    var kinds: i64[..2] = [];
+    for k in [preferred_challenge, 1 - preferred_challenge] {
+        if !(k == HTTP_01 && s.disable_http_challenge) && !(k == TLS_ALPN_01 && s.disable_tlsalpn_challenge) { kinds.push(k); }
+    }
+    guard kinds.len > 0 else { fail("both challenge types are disabled"); }
+    var pem: u8[>..] = [];
+    var why: u8[>..] = [];
+    for kind, i in kinds {
+        var refused = false;
+        let errors = run() { let got = order(io, challenges, s, kind, refused); pem.append(got); };
+        if errors.len == 0 {
+            preferred_challenge = kind;
+            return pem;
+        }
+        if i > 0 { why.append("; then "); }
+        for e in errors { why.append(e.message); }
+        guard refused else { break; }
+    }
+    fail(why);
+    return pem;
+}
+
+fn order<I, C>(io: I&, challenges: C&, s: Settings, kind: i64, refused: bool&) -> u8[>..] {
     var ses = Session { .. };
     var r = Response { .. };
     exchange(io, "GET", s.directory, "", r);
@@ -118,7 +163,7 @@ fn order<I, C>(io: I&, challenges: C&, s: Settings) -> u8[>..] {
     };
     guard finalize.len > 0 else { fail("the order has no finalize URL"); }
     each_split(authorizations, '\n') { url =>
-        if url.len > 0 { authorize(io, challenges, ses, url, r); }
+        if url.len > 0 { authorize(io, challenges, ses, url, r, kind == HTTP_01, refused); }
     };
 
     let status = poll(io, ses, order_url, "processing", r);
@@ -202,10 +247,13 @@ fn account<I>(io: I&, ses: Session&, s: Settings, r: Response&) {
     ses.kid.append(r.location);
 }
 
-// Answers the authorization at url's TLS-ALPN-01 challenge, unless it is
-// valid already, and waits for the CA to validate it. The challenge is served
-// only while this runs, failing or not.
-fn authorize<I, C>(io: I&, challenges: C&, ses: Session&, url: const u8[:], r: Response&) {
+// Answers the authorization at url's TLS-ALPN-01 challenge, or its HTTP-01
+// challenge with http01, unless it is valid already, and waits for the CA to
+// validate it. The challenge is served only while this runs, failing or not.
+// Sets refused when the CA offers no such challenge or finds it invalid, which
+// the other type may not be.
+fn authorize<I, C>(io: I&, challenges: C&, ses: Session&, url: const u8[:], r: Response&, http01: bool, refused: bool&) {
+    let kind: const u8[:] = if http01 { "http-01" } else { "tls-alpn-01" };
     post(io, ses, url, "", r);
     expect(r, 200, 200, url);
     var name:      u8[..256]  = [];
@@ -218,7 +266,7 @@ fn authorize<I, C>(io: I&, challenges: C&, ses: Session&, url: const u8[:], r: R
         let list = json::member(root, "challenges");
         if list {
             json::each(list) { c =>
-                if text(c, "type") == "tls-alpn-01" && challenge.len == 0 {
+                if text(c, "type") == kind && challenge.len == 0 {
                     keep(challenge, c, "url");
                     keep(token, c, "token");
                 }
@@ -228,43 +276,53 @@ fn authorize<I, C>(io: I&, challenges: C&, ses: Session&, url: const u8[:], r: R
     if status == "valid" { return; }
     guard status == "pending" else { fail(str("the authorization for ", name, " is ", status)); }
     guard challenge.len > 0 && token.len > 0 && name.len > 0 else {
-        fail(str("the authorization for ", name, " offers no tls-alpn-01 challenge"));
+        refused = true;
+        fail(str("the authorization for ", name, " offers no ", kind, " challenge"));
     }
 
-    let digest = key_authorization_digest(token, ses.thumbprint);
-    var cert:    u8[>..] = [];
-    var key_pem: u8[>..] = [];
-    let failed = tls::run() {
-        let k = tls::key_generate(tls::P256);
-        cert.append(tls::challenge_certificate(k, name, digest));
-        key_pem.append(tls::key_pem(k));
-        tls::free(k);
-    };
-    for e in failed { fail(str("the challenge certificate for ", name, ": ", e.message)); }
-
-    challenge_start(challenges, name, cert, key_pem);
+    var authorization: u8[>..] = [];
+    var cert:          u8[>..] = [];
+    var key_pem:       u8[>..] = [];
+    if http01 {
+        // The token becomes a path the program serves.
+        guard is_base64url(token) else { fail(str("the http-01 challenge for ", name, " has a token that isn't base64url")); }
+        authorization.append(key_authorization(token, ses.thumbprint));
+    } else {
+        let digest = key_authorization_digest(token, ses.thumbprint);
+        let failed = tls::run() {
+            let k = tls::key_generate(tls::P256);
+            cert.append(tls::challenge_certificate(k, name, digest));
+            key_pem.append(tls::key_pem(k));
+            tls::free(k);
+        };
+        for e in failed { fail(str("the challenge certificate for ", name, ": ", e.message)); }
+    }
+    let served: Challenge = if http01 { Challenge.Http01 { name: name, token: token, key_authorization: authorization } }
+                            else { Challenge.TlsAlpn01 { name: name, certificate: cert, key: key_pem } };
+    challenge_start(challenges, served);
     var outcome: u8[..16] = [];
     let errors = run() {
         post(io, ses, challenge, "{}", r);
         expect(r, 200, 200, challenge);
         outcome.append(poll(io, ses, url, "pending", r));
     };
-    challenge_end(challenges, name);
+    challenge_end(challenges, served);
     for e in errors { fail(e.message); }
+    refused = outcome == "invalid";
     guard outcome == "valid" else {
         var why: u8[>..] = [];
         parsed(r.body, url) { root =>
             let list = json::member(root, "challenges");
             if list {
                 json::each(list) { c =>
-                    if text(c, "type") == "tls-alpn-01" {
+                    if text(c, "type") == kind {
                         let e = json::member(c, "error");
                         if e { format(why, ": ", text(e, "type"), " ", text(e, "detail")); }
                     }
                 };
             }
         };
-        fail(str("the challenge for ", name, " is ", outcome, why));
+        fail(str("the ", kind, " challenge for ", name, " is ", outcome, why));
     }
 }
 

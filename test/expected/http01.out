@@ -1,0 +1,160 @@
+two names:
+  GET /dir
+  HEAD /nonce
+  POST /account
+  POST /order
+  POST /authz/example.test
+  serve example.test at /.well-known/acme-challenge/h_example_test
+  POST /http/example.test
+  POST /authz/example.test
+  wait 1
+  POST /authz/example.test
+  stop example.test's h_example_test
+  POST /authz/www.example.test
+  serve www.example.test at /.well-known/acme-challenge/h_www_example_test
+  POST /http/www.example.test
+  POST /authz/www.example.test
+  wait 1
+  POST /authz/www.example.test
+  stop www.example.test's h_www_example_test
+  POST /order/1
+  POST /finalize/1
+  POST /order/1
+  POST /cert/1
+a certificate: ok
+challenges still served: 0
+key authorizations still served: 0
+challenges served and ended: 22
+a challenge found invalid:
+  GET /dir
+  HEAD /nonce
+  POST /account
+  POST /order
+  POST /authz/example.test
+  serve example.test at /.well-known/acme-challenge/h_example_test
+  POST /http/example.test
+  POST /authz/example.test
+  wait 1
+  POST /authz/example.test
+  stop example.test's h_example_test
+error: the http-01 challenge for example.test is invalid: urn:ietf:params:acme:error:incorrectResponse the test's answer
+challenges still served: 0
+key authorizations still served: 0
+a token: empty:
+  GET /dir
+  HEAD /nonce
+  POST /account
+  POST /order
+  POST /authz/example.test
+error: the authorization for example.test offers no http-01 challenge
+challenges still served: 0
+key authorizations still served: 0
+a token: a parent path:
+  GET /dir
+  HEAD /nonce
+  POST /account
+  POST /order
+  POST /authz/example.test
+error: the http-01 challenge for example.test has a token that isn't base64url
+challenges still served: 0
+key authorizations still served: 0
+a token: a slash:
+  GET /dir
+  HEAD /nonce
+  POST /account
+  POST /order
+  POST /authz/example.test
+error: the http-01 challenge for example.test has a token that isn't base64url
+challenges still served: 0
+key authorizations still served: 0
+a token: a dot:
+  GET /dir
+  HEAD /nonce
+  POST /account
+  POST /order
+  POST /authz/example.test
+error: the http-01 challenge for example.test has a token that isn't base64url
+challenges still served: 0
+key authorizations still served: 0
+a token: padding:
+  GET /dir
+  HEAD /nonce
+  POST /account
+  POST /order
+  POST /authz/example.test
+error: the http-01 challenge for example.test has a token that isn't base64url
+challenges still served: 0
+key authorizations still served: 0
+a token: a space:
+  GET /dir
+  HEAD /nonce
+  POST /account
+  POST /order
+  POST /authz/example.test
+error: the http-01 challenge for example.test has a token that isn't base64url
+challenges still served: 0
+key authorizations still served: 0
+a token: percent-encoded:
+  GET /dir
+  HEAD /nonce
+  POST /account
+  POST /order
+  POST /authz/example.test
+error: the http-01 challenge for example.test has a token that isn't base64url
+challenges still served: 0
+key authorizations still served: 0
+a token: a query:
+  GET /dir
+  HEAD /nonce
+  POST /account
+  POST /order
+  POST /authz/example.test
+error: the http-01 challenge for example.test has a token that isn't base64url
+challenges still served: 0
+key authorizations still served: 0
+a token: a control byte:
+  GET /dir
+  HEAD /nonce
+  POST /account
+  POST /order
+  POST /authz/example.test
+error: the http-01 challenge for example.test has a token that isn't base64url
+challenges still served: 0
+key authorizations still served: 0
+a token: a byte past ASCII:
+  GET /dir
+  HEAD /nonce
+  POST /account
+  POST /order
+  POST /authz/example.test
+error: the http-01 challenge for example.test has a token that isn't base64url
+challenges still served: 0
+key authorizations still served: 0
+a token of 257 bytes:
+  GET /dir
+  HEAD /nonce
+  POST /account
+  POST /order
+  POST /authz/example.test
+error: the CA's token is longer than 256 bytes
+challenges still served: 0
+key authorizations still served: 0
+a token of 256 bytes:
+  GET /dir
+  HEAD /nonce
+  POST /account
+  POST /order
+  POST /authz/example.test
+  serve example.test at /.well-known/acme-challenge/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  POST /http/example.test
+  POST /authz/example.test
+  wait 1
+  POST /authz/example.test
+  stop example.test's aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  POST /order/1
+  POST /finalize/1
+  POST /order/1
+  POST /cert/1
+a certificate: ok
+challenges still served: 0
+key authorizations still served: 0

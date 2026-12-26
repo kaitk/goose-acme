@@ -1,7 +1,7 @@
 // The package's entry: ACME (RFC 8555) for a server that gets and renews its
-// own certificates through TLS-ALPN-01 (RFC 8737). It does no network I/O: the
-// program's io carries each HTTPS request, and its challenges value serves each
-// challenge certificate while the CA checks it (docs/architecture.md).
+// own certificates through TLS-ALPN-01 (RFC 8737) or HTTP-01. It does no
+// network I/O: the program's io carries each HTTPS request, and its challenges
+// value serves each challenge while the CA checks it (docs/architecture.md).
 //
 //   let failed = acme::run() {
 //       let pem, renew_at = acme::certificate(io, challenges, settings);
@@ -32,14 +32,21 @@ let LETS_ENCRYPT_STAGING = "https://acme-staging-v02.api.letsencrypt.org/directo
 // (cache.goose). eab_kid and eab_key, both or neither, bind a new account to
 // one the CA knows (RFC 8555, section 7.3.4): the key identifier, and the
 // HMAC key in base64url, as the CA gives them.
+//
+// Both challenge types are on, as in Caddy: an order tries the one that last
+// succeeded, TLS-ALPN-01 first, and when the CA finds it invalid, a new order
+// tries the other. disable_http_challenge and disable_tlsalpn_challenge turn
+// one off where the program can't answer it, which saves the failed attempt.
 struct Settings {
-    directory: const u8[:],
-    contacts:  const (const u8[:])[:],
-    domains:   const (const u8[:])[:],
-    cache:     const u8[:] = "",
-    autocert:  bool        = false,
-    eab_kid:   const u8[:] = "",
-    eab_key:   const u8[:] = "",
+    directory:                 const u8[:],
+    contacts:                  const (const u8[:])[:],
+    domains:                   const (const u8[:])[:],
+    cache:                     const u8[:] = "",
+    autocert:                  bool        = false,
+    eab_kid:                   const u8[:] = "",
+    eab_key:                   const u8[:] = "",
+    disable_http_challenge:    bool        = false,
+    disable_tlsalpn_challenge: bool        = false,
 }
 
 // Why certificate failed: the CA's problem document, or the package's own

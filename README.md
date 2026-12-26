@@ -2,9 +2,9 @@
 
 ACME for [Goose](https://github.com/aardappel/goose): a server gets and renews its own
 certificates from Let's Encrypt, or any ACME CA, through TLS-ALPN-01 on the port it
-already serves, so one binary can face the internet without Caddy or nginx. The package
+already serves, or HTTP-01 on port 80 where that can't pass, as behind Cloudflare, so one binary can face the internet without Caddy or nginx. The package
 does no network I/O: the program's values carry each HTTPS request and serve each
-challenge certificate, and the module `acme.socket` carries them with
+challenge, and the module `acme.socket` carries them with
 [goose-http](https://github.com/kaitk/goose-http)'s HTTP client. Keys, signatures,
 and certificates are [goose-tls](https://github.com/kaitk/goose-tls)'s; SHA-256 is
 [goose-hash](https://github.com/kaitk/goose-hash)'s.
@@ -25,13 +25,15 @@ How it works is in [architecture](docs/architecture.md), the choices behind it i
 |---|---|---|
 | 🟢 | Orders (RFC 8555) | Account, order, authorizations, finalize, and the chain; ES256 JWS; `badNonce` retried; tested against Pebble 2.8.0. |
 | 🟢 | TLS-ALPN-01 (RFC 8737) | The challenge certificate from goose-tls, served by the program between `challenge_start` and `challenge_end`. Pebble validates it. |
+| 🟢 | HTTP-01 (RFC 8555, section 8.3) | The key authorization, served by the program at `/.well-known/acme-challenge/<token>` between the same two; a token that isn't base64url fails the order. Pebble validates it. |
+| 🟢 | Fallback between the two | Both are on: when the CA finds one invalid, a new order tries the other, and the one that worked goes first the next time. `disable_http_challenge` and `disable_tlsalpn_challenge` turn one off. Tested against Pebble both ways. |
 | 🟢 | Renewal | Two thirds into the certificate's validity, with the cached account. |
 | 🟢 | The cache | rustls-acme's file names and formats, or autocert's (`Settings.autocert`), each read both ways; directory 0700 and files 0600; each file written whole or not at all. |
 | 🟢 | External account binding | `Settings.eab_kid` and `eab_key`; Pebble checks it. |
 | 🟢 | Over goose-http's HTTP client | `acme.socket`, for a lane. |
-| 🟢 | A goose-http server answering challenges | `acme.serve`: a lane mails each worker's chooser the challenges and the certificates, which take effect at the next ClientHello; tested against Pebble, renewing while it serves. Needs goose-http `v0.8.31`. |
+| 🟢 | A goose-http server answering challenges | `acme.serve`: a lane mails each worker's chooser the challenges and the certificates, which take effect at the next ClientHello, or for HTTP-01 at the next request `acme::answer` is given; tested against Pebble with both, renewing while it serves. Needs goose-http `v0.8.31`. |
 | 🟡 | Let's Encrypt | Its staging service reached through `acme.socket`: directory, nonce, account, and an order it refused by policy (2026-10-22). A whole certificate needs a public server answering challenges (task 001). |
-| 🔴 | HTTP-01, DNS-01, wildcards | Out of scope ([decisions](docs/decisions.md#scope)). |
+| 🔴 | DNS-01, wildcards | Out of scope ([decisions](docs/decisions.md#scope)). |
 
 ## Quick start
 
@@ -48,11 +50,19 @@ import http from "github.com/kaitk/goose-http@v0.8.31";
 import acme from "github.com/kaitk/goose-acme@v0.0.5";
 import acme.socket;
 
-// What the program's TLS server answers acme-tls/1 with: tls::choose_context
-// moves such a connection to a context from the certificate and key.
+// What the program serves while the CA checks it.
 struct Challenges { names: u8[..512] }
-fn acme::challenge_start(c: Challenges&, name: const u8[:], cert: const u8[:], key: const u8[:]) { ... }
-fn acme::challenge_end(c: Challenges&, name: const u8[:]) { ... }
+fn acme::challenge_start(s: Challenges&, c: acme::Challenge) {
+    match c {
+        // What the TLS server answers acme-tls/1 with: tls::choose_context moves
+        // such a connection to a context from t.certificate and t.key.
+        TlsAlpn01 t => { ... },
+        // What port 80 answers /.well-known/acme-challenge/<h.token> with:
+        // h.key_authorization.
+        Http01 h => { ... },
+    }
+}
+fn acme::challenge_end(s: Challenges&, c: acme::Challenge) { ... }
 
 fn main() {
     let contacts = ["mailto:ops@example.com"];
@@ -75,10 +85,13 @@ fn main() {
 goose build server.goose
 ```
 
-The tag `v0.0.5` has everything marked 🟢 in the table above, and reaches Let's
+The tag `v0.0.5` has everything marked 🟢 in the table above but HTTP-01 and the fallback, and reaches Let's
 Encrypt's directory by name. `test/live/pebble.goose` is a whole program against Pebble,
-and `test/live/serve.goose` a goose-http server on `acme.serve`
-([architecture](docs/architecture.md#a-goose-http-server-acmeserve)).
+`test/live/serve.goose` a goose-http server on `acme.serve`, and
+`test/live/serve_fallback.goose` one that falls back to HTTP-01
+([architecture](docs/architecture.md#a-goose-http-server-acmeserve)). HTTP-01, the
+fallback, and `acme::Challenge` aren't in a tag yet: `v0.0.5` calls
+`challenge_start(challenges, name, certificate, key)` and `challenge_end(challenges, name)`.
 
 ## API
 
@@ -87,7 +100,8 @@ All in namespace `acme`; each call's contract is in
 
 | Call | Does |
 |---|---|
-| `Settings { directory, contacts, domains, cache, autocert, eab_kid, eab_key }` | The CA's directory URL, contact URIs, DNS names, the cache's directory (`""` for none) and whether it's in autocert's layout, and the external account binding's key identifier and base64url key |
+| `Settings { directory, contacts, domains, cache, autocert, eab_kid, eab_key, disable_http_challenge, disable_tlsalpn_challenge }` | The CA's directory URL, contact URIs, DNS names, the cache's directory (`""` for none) and whether it's in autocert's layout, the external account binding's key identifier and base64url key, and the challenge types not to try |
+| `Challenge` | What a program serves for the CA: `TlsAlpn01 { name, certificate, key }` or `Http01 { name, token, key_authorization }` |
 | `LETS_ENCRYPT`, `LETS_ENCRYPT_STAGING` | Let's Encrypt's directory URLs |
 | `certificate(io, challenges, s) -> pem, renew_at` | The cached certificate while it's before its renewal time, or a new one; `renew_at` in seconds since the epoch |
 | `cached(s) -> pem, renew_at` | The cached certificate, with no request; empty when there's none |
@@ -95,7 +109,7 @@ All in namespace `acme`; each call's contract is in
 | `validity(pem) -> not_before, not_after, ok` | The first certificate's dates |
 | `run() { ... } -> Error[]`, `fail(message)` | Errors: a failing call leaves the innermost `run` with an `Error` |
 | `socket(ms)`, `socket(ca, ms)`, `free(io)` | In `acme.socket`: an `io` over goose-http's client, trusting OpenSSL's store or `ca` |
-| `Plan`, `plan_certificate(p, names)`, `serve(p) -> Service, error`, `tls_server(service)`, `release(server)`, `stop(service)` | In `acme.serve`: the lane, and each worker's TLS server with its chooser |
+| `Plan`, `plan_certificate(p, names)`, `serve(p) -> Service, error`, `tls_server(service)`, `answer(server, req, out) -> bool`, `release(server)`, `stop(service)` | In `acme.serve`: the lane, each worker's TLS server with its chooser, and the worker's answer to an HTTP-01 request |
 
 ## Layout
 

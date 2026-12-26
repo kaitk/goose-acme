@@ -16,8 +16,9 @@ import acme from "../../";
 let BASE = "https://ca.test";
 let DIRECTORY = "https://ca.test/dir";
 
-// What the program serves for TLS-ALPN-01: the names, newline-separated.
-struct Site { serving: u8[..512], started: i64 = 0, ended: i64 = 0 }
+// What the program serves: for TLS-ALPN-01 the names, and for HTTP-01 the key
+// authorizations, newline-separated.
+struct Site { serving: u8[..512], answers: u8[..2048], started: i64 = 0, ended: i64 = 0 }
 
 struct Ca {
     site: Site&,
@@ -27,12 +28,20 @@ struct Ca {
     nonce: i64 = 0,
     // Scenarios: refuse this many good nonces as bad; fail every challenge;
     // start with every authorization valid; refuse the order; give 2,000
-    // bytes for each member of this name.
+    // bytes for each member of this name; give this token for every http-01
+    // challenge, rather than one made from the name, when token_set.
     bad_nonces:     i64  = 0,
     fail_challenge: bool = false,
-    authorized:     bool = false,
-    refuse_order:   bool = false,
-    long:           u8[..32],
+    // Fail only challenges of this type, or offer only this type: "http-01" or
+    // "tls-alpn-01". answered is the type of the challenge last answered.
+    fail_type:    u8[..16],
+    offer_type:   u8[..16],
+    answered:     u8[..16],
+    authorized:   bool = false,
+    refuse_order: bool = false,
+    long:         u8[..32],
+    token:        u8[..512],
+    token_set:    bool = false,
     // The account: its JWK, and how many accounts were made.
     jwk:      u8[..256],
     accounts: i64 = 0,
@@ -58,23 +67,43 @@ fn has(list: const u8[:], name: const u8[:]) -> bool {
     return found;
 }
 
-fn acme::challenge_start(site: fake::Site&, name: const u8[:], cert: const u8[:], key: const u8[:]) {
-    // goose-tls dates a certificate from an hour before it was made.
-    let from, to, ok = acme::validity(cert);
-    let good = ok && to - from == 7 * 86400 + 3600 && starts_with(key, "-----BEGIN PRIVATE KEY-----");
-    print("  serve ", name, if good { " (a 7-day certificate and its key)" } else { " (a malformed certificate): FAILED" });
-    assert(good);
-    site.serving.append(name);
-    site.serving.push('\n');
+fn acme::challenge_start(site: fake::Site&, c: acme::Challenge) {
+    match c {
+        TlsAlpn01 t => {
+            // goose-tls dates a certificate from an hour before it was made.
+            let from, to, ok = acme::validity(t.certificate);
+            let good = ok && to - from == 7 * 86400 + 3600 && starts_with(t.key, "-----BEGIN PRIVATE KEY-----");
+            print("  serve ", t.name, if good { " (a 7-day certificate and its key)" } else { " (a malformed certificate): FAILED" });
+            assert(good);
+            site.serving.append(t.name);
+            site.serving.push('\n');
+        },
+        Http01 h => {
+            print("  serve ", h.name, " at /.well-known/acme-challenge/", h.token);
+            site.answers.append(h.key_authorization);
+            site.answers.push('\n');
+        },
+    }
     site.started++;
 }
 
-fn acme::challenge_end(site: fake::Site&, name: const u8[:]) {
-    print("  stop ", name);
-    var rest: u8[..512] = [];
-    each_split(site.serving, '\n') { if it.len > 0 && it != name { rest.append(it); rest.push('\n'); } };
-    site.serving.clear();
-    site.serving.append(rest);
+fn acme::challenge_end(site: fake::Site&, c: acme::Challenge) {
+    match c {
+        TlsAlpn01 t => {
+            print("  stop ", t.name);
+            var rest: u8[..512] = [];
+            each_split(site.serving, '\n') { if it.len > 0 && it != t.name { rest.append(it); rest.push('\n'); } };
+            site.serving.clear();
+            site.serving.append(rest);
+        },
+        Http01 h => {
+            print("  stop ", h.name, "'s ", h.token);
+            var rest: u8[..2048] = [];
+            each_split(site.answers, '\n') { if it.len > 0 && !starts_with(it, str(h.token, ".")) { rest.append(it); rest.push('\n'); } };
+            site.answers.clear();
+            site.answers.append(rest);
+        },
+    }
     site.ended++;
 }
 
@@ -214,7 +243,7 @@ fn answer(c: Ca&, method: const u8[:], url: const u8[:], body: const u8[:], r: a
         reply(c, r, 201, order_body(c));
         return;
     }
-    guard b64.len == 0 || starts_with(path, "/chal/") || starts_with(path, "/finalize/") else {
+    guard b64.len == 0 || starts_with(path, "/chal/") || starts_with(path, "/http/") || starts_with(path, "/finalize/") else {
         problem(c, r, 400, "malformed", "a POST-as-GET with a payload"); return;
     }
     if starts_with(path, "/authz/") {
@@ -223,7 +252,7 @@ fn answer(c: Ca&, method: const u8[:], url: const u8[:], body: const u8[:], r: a
         if c.processing > 0 && !has(c.valid, name) && !has(c.invalid, name) {
             c.processing--;
             if c.processing == 0 {
-                if c.fail_challenge { c.invalid.append(name); c.invalid.push('\n'); }
+                if c.fail_challenge || c.fail_type == c.answered { c.invalid.append(name); c.invalid.push('\n'); }
                 else { c.valid.append(name); c.valid.push('\n'); }
             }
         }
@@ -236,7 +265,22 @@ fn answer(c: Ca&, method: const u8[:], url: const u8[:], body: const u8[:], r: a
         guard has(c.domains, name) else { problem(c, r, 404, "malformed", "no such challenge"); return; }
         guard has(c.site.serving, name) else { problem(c, r, 400, "connection", "nothing serves the challenge"); return; }
         c.processing = 2;
+        c.answered.clear();
+        c.answered.append("tls-alpn-01");
         reply(c, r, 200, "{\"type\":\"tls-alpn-01\",\"status\":\"processing\"}");
+        return;
+    }
+    if starts_with(path, "/http/") {
+        let name = path[6..];
+        guard has(c.domains, name) else { problem(c, r, 404, "malformed", "no such challenge"); return; }
+        let jwk = c.jwk[..find(c.jwk, ".")];
+        let expected = str(http_token(c, name), ".", acme::thumbprint(str("{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"", jwk,
+                                                                        "\",\"y\":\"", c.jwk[jwk.len + 1..], "\"}")));
+        guard has(c.site.answers, expected) else { problem(c, r, 400, "incorrectResponse", "nothing serves the key authorization"); return; }
+        c.processing = 2;
+        c.answered.clear();
+        c.answered.append("http-01");
+        reply(c, r, 200, "{\"type\":\"http-01\",\"status\":\"processing\"}");
         return;
     }
     if path == "/order/1" {
@@ -330,16 +374,36 @@ fn order_body(c: Ca&) -> u8[>..] {
     return out;
 }
 
+// An http-01 challenge's token: c.token when set, or "h_" and name, its dots
+// as underscores.
+fn http_token(c: const Ca&, name: const u8[:]) -> u8[>..] {
+    var out: u8[>..] = [];
+    if c.token_set {
+        out.append(c.token);
+        return out;
+    }
+    out.append("h_");
+    for b in name { out.push(if b == '.' { '_' } else { b }); }
+    return out;
+}
+
 fn authz_body(c: Ca&, name: const u8[:]) -> u8[>..] {
     let status = if has(c.valid, name) { "valid" } else if has(c.invalid, name) { "invalid" } else { "pending" };
+    let error: const u8[:] = if status == "invalid" {
+        ",\"error\":{\"type\":\"urn:ietf:params:acme:error:incorrectResponse\",\"detail\":\"the test's answer\"}"
+    } else { "" };
     var out: u8[>..] = [];
-    format(out, "{\"identifier\":{\"type\":\"dns\",\"value\":\"", name, "\"},\"status\":\"", status,
-           "\",\"challenges\":[{\"type\":\"http-01\",\"url\":\"", BASE, "/http/", name,
-           "\",\"token\":\"h\",\"status\":\"pending\"},{\"type\":\"tls-alpn-01\",\"url\":\"", BASE,
-           "/chal/", name, "\",\"token\":\"tok-", name, "\",\"status\":\"", status, "\"");
-    if status == "invalid" {
-        out.append(",\"error\":{\"type\":\"urn:ietf:params:acme:error:incorrectResponse\",\"detail\":\"the test's answer\"}");
+    format(out, "{\"identifier\":{\"type\":\"dns\",\"value\":\"", name, "\"},\"status\":\"", status, "\",\"challenges\":[");
+    if c.offer_type != "tls-alpn-01" {
+        format(out, "{\"type\":\"http-01\",\"url\":\"", BASE, "/http/", name, "\",\"token\":");
+        json::format_string(out, http_token(c, name));
+        format(out, ",\"status\":\"", status, "\"", error, "}");
     }
-    out.append("}]}");
+    if c.offer_type.len == 0 { out.push(','); }
+    if c.offer_type != "http-01" {
+        format(out, "{\"type\":\"tls-alpn-01\",\"url\":\"", BASE, "/chal/", name, "\",\"token\":\"tok-", name,
+               "\",\"status\":\"", status, "\"", error, "}");
+    }
+    out.append("]}");
     return out;
 }

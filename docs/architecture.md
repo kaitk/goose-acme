@@ -17,10 +17,12 @@ Otherwise it orders one from `settings.directory` (RFC 8555, section 7):
    the account to the CA's (RFC 8555, section 7.3.4): a JWS of the account's JWK with
    `HS256` under the key, which is base64url, as the CA gives it.
 3. `POST` `newOrder` with the domains.
-4. For each authorization that isn't valid yet: make a TLS-ALPN-01 challenge
-   certificate (RFC 8737) for the key authorization's SHA-256, call
-   `challenge_start`, `POST` the challenge, poll the authorization until it isn't
-   `pending`, and call `challenge_end`.
+4. For each authorization that isn't valid yet, answer its challenge of the order's type:
+   call `challenge_start`, `POST` the challenge, poll the authorization until it isn't
+   `pending`, and call `challenge_end`. TLS-ALPN-01 (RFC 8737) serves a certificate made
+   for the key authorization's SHA-256. HTTP-01 (RFC 8555, section 8.3) serves the key
+   authorization itself, the token, a dot, and the account key's thumbprint (RFC 7638),
+   at a path that ends in the token, which must be base64url.
 5. Poll the order until it is `ready`, make the certificate's key and a CSR, `POST`
    `finalize`, and poll until the order is `valid`.
 6. `POST`-as-`GET` the certificate. The result is the key's PEM, a blank line, and the
@@ -40,18 +42,35 @@ from `acme.socket`:
 | `acme::exchange(io, method, url, body, r: acme::Response&)` | One HTTPS request: `GET`, `HEAD`, or a `POST` of `body` as `application/jose+json`. Fills `r` with the status, `Location`, `Replay-Nonce`, `Retry-After`, and the body, or leaves through `acme::fail` |
 | `acme::wait(io, seconds)` | Before polling a status again |
 | `acme::now(io) -> i64` | Seconds since the epoch |
-| `acme::challenge_start(challenges, name, certificate_pem, key_pem)` | Answer a TLS handshake for `name` that offers ALPN `acme-tls/1` with this certificate, until `challenge_end` |
-| `acme::challenge_end(challenges, name)` | Stop answering for `name` |
+| `acme::challenge_start(challenges, c: acme::Challenge)` | Serve `c` until `challenge_end`. `TlsAlpn01 { name, certificate, key }`: answer a TLS handshake for `name` that offers ALPN `acme-tls/1` with this certificate, as PEM. `Http01 { name, token, key_authorization }`: answer `GET /.well-known/acme-challenge/<token>` on port 80 with `key_authorization` |
+| `acme::challenge_end(challenges, c: acme::Challenge)` | Stop serving `c` |
 
-Both values are passed by reference, so overloads can keep state in them. An overload
-that calls `acme::fail` needs a parameter without a type, as `acme.socket`'s
-`exchange` has, or a program that never calls `acme::certificate` doesn't build
-([findings](goose-findings.md)).
+Both values are passed by reference, so overloads can keep
+state in them. An overload that calls `acme::fail` needs a parameter without a type, as
+`acme.socket`'s `exchange` has, or a program that never calls `acme::certificate`
+doesn't build ([findings](goose-findings.md)).
 
 A server on goose-tls answers the challenge with `tls::choose_context`: at the
 `HELLO` pause, a connection that offers `acme-tls/1` for a name being challenged moves
 to a context made from the challenge's certificate and key (goose-tls's
 [architecture](https://github.com/kaitk/goose-tls/blob/main/docs/architecture.md#a-context-per-connection)).
+A server behind a proxy that ends TLS, such as Cloudflare, never sees that handshake,
+and answers HTTP-01 on port 80 instead, which the proxy passes on.
+
+## Which challenge an order uses
+
+Both types are on ([why](decisions.md#scope)). An order uses one type for all its
+authorizations: the one the last certificate was issued through on this thread
+(`acme::preferred_challenge`), at first TLS-ALPN-01. When the CA finds that challenge
+invalid, or offers none of that type, `certificate` makes one new order through the
+other. Any other failure, such as a CA that can't be reached or refuses the order, ends
+the call, since the other type wouldn't help. When both fail, the error gives both reasons.
+
+A type the program can't answer costs a failed attempt when it's tried, and Let's Encrypt
+limits those for each name, so a program that can answer only one turns the other off
+with `disable_http_challenge` or `disable_tlsalpn_challenge`. A fresh start tries
+TLS-ALPN-01 first again, so a server behind such a proxy should set
+`disable_tlsalpn_challenge` if it restarts often while a certificate is due.
 
 ## HTTPS through acme.socket
 
@@ -153,10 +172,11 @@ http::run(cfg, service, worker);
 
 | Call | Does |
 |---|---|
-| `Plan { directory, contacts, certificates, cache, autocert, eab_kid, eab_key, ca, protocols, workers }` | `Settings` as flat text, for the lane's thread: contacts one a line; `certificates` one a line, its names separated by spaces; `ca`, PEM, trusted for the directory in place of OpenSSL's store; `protocols`, ALPN names separated by commas, `h2,http/1.1` when empty; `workers`, how many to wait for |
+| `Plan { directory, contacts, certificates, cache, autocert, eab_kid, eab_key, ca, protocols, workers, disable_http_challenge, disable_tlsalpn_challenge }` | `Settings` as flat text, for the lane's thread: contacts one a line; `certificates` one a line, its names separated by spaces; `ca`, PEM, trusted for the directory in place of OpenSSL's store; `protocols`, ALPN names separated by commas, `h2,http/1.1` when empty; `workers`, how many to wait for; the two flags as in `Settings` |
 | `plan_certificate(p, names)` | Adds a line for one certificate for `names`, lowercased |
 | `serve(p) -> Service, error` | Makes the context every connection is accepted from, and starts the lane; `error` is empty, or why it can't |
 | `tls_server(service)` | In a worker, before its loop: an `http::TlsServerOf<acme::Chooser>` whose chooser joins the lane |
+| `answer(server, req, out) -> bool` | In the worker's handler at `REQUEST`, before its own routes: answers a request for `/.well-known/acme-challenge/<token>`, and returns false, writing nothing, for any other path |
 | `release(server)` | Frees it once the loop has returned |
 | `stop(service)` | Stops the lane once the workers have returned |
 
@@ -169,3 +189,32 @@ moves to the context for its SNI name, lowercased and without a final dot: a cha
 while one lasts for a client that offers `acme-tls/1`, the certificate otherwise. One
 whose name has neither stays on the placeholder context, which offers only
 `acme-tls/1`, so a client that asks for h2 or HTTP/1.1 is refused.
+
+For HTTP-01, the lane mails each worker a challenge's key authorization as it starts and
+its token as it ends, and logs how many workers miss either, their mailboxes full. The
+server answers it only if its handler calls `acme::answer`; one that doesn't sets
+`plan.disable_http_challenge`. The worker serves
+port 80 beside its TLS port, and its handler gives each request to `acme::answer`
+first, which takes the lane's mail and answers `/.well-known/acme-challenge/<token>`,
+on any listener: a `GET` or `HEAD` of a token whose challenge is open gets 200 with the
+key authorization as `application/octet-stream`, and any other request for that path
+404, including a token that isn't base64url or is percent-encoded. Every other path is
+the program's. A worker holds 4 open challenges, and drops the oldest for a fifth.
+
+```goose
+thread_fn worker(cfg: http::Config, service: acme::Service) {
+    var server = acme::tls_server(service);
+    let e = http::serve_epoll(cfg, false, server) { ev, st, out =>
+        if ev.kind == http::REQUEST && !acme::answer(server, ev.req, out) { ... }
+    };
+    acme::release(server);
+    http::report(e);
+}
+
+var plan = acme::Plan { workers: 4, .. };
+// directory, cache, and certificates as above
+let service, err = acme::serve(plan);
+var cfg = http::Config { port: 80, workers: 4, .. };
+cfg.listeners.push(http::Listener { port: 443, tls: true });
+http::run(cfg, service, worker);
+```

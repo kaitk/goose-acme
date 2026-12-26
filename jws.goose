@@ -80,12 +80,29 @@ fn thumbprint(jwk: const u8[:]) -> u8[>..] {
     return out;
 }
 
-// TLS-ALPN-01's digest of a key authorization, token "." thumbprint (RFC 8555,
-// section 8.1), which the challenge certificate carries.
-fn key_authorization_digest(token: const u8[:], thumbprint: const u8[:]) -> u8[32] {
+// A key authorization, token "." thumbprint (RFC 8555, section 8.1): what
+// HTTP-01 serves.
+fn key_authorization(token: const u8[:], thumbprint: const u8[:]) -> u8[>..] {
     var ka: u8[>..] = [];
     format(ka, token, ".", thumbprint);
-    return hash::sha256(ka);
+    return ka;
+}
+
+// TLS-ALPN-01's digest of a key authorization, which the challenge certificate
+// carries.
+fn key_authorization_digest(token: const u8[:], thumbprint: const u8[:]) -> u8[32] {
+    return hash::sha256(key_authorization(token, thumbprint));
+}
+
+// Whether text is base64url without padding, and not empty, as RFC 8555,
+// section 8.3, requires of a token.
+fn is_base64url(text: const u8[:]) -> bool {
+    guard text.len > 0 else { return false; }
+    for c in text {
+        let ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
+        guard ok else { return false; }
+    }
+    return true;
 }
 
 // The flattened JWS of payload for url, signed with key: with jwk in its

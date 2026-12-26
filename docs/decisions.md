@@ -10,10 +10,30 @@ one records the new decision here, saying which it replaces, and updates
   can't live in goose-tls, which goose-http's TLS depends on. Other Goose servers can use
   it without goose-http, and it moves with Let's Encrypt's API on its own schedule
   (goose-rest's task 049). It is named goose-acme, namespace `acme` (2026-10-22).
-- **TLS-ALPN-01 only (2026-10-19).** The server answers the challenge on the port it
-  already serves, 443, so no second listener or DNS provider is needed. Left out, as in
-  rustls-acme's use in snowtime-native: HTTP-01, DNS-01, and wildcard certificates,
-  which only DNS-01 can issue.
+- **TLS-ALPN-01 only (2026-10-19).** Replaced by the next decision. The server answers
+  the challenge on the port it already serves, 443, so no second listener or DNS
+  provider is needed. Left out, as in rustls-acme's use in snowtime-native: HTTP-01,
+  DNS-01, and wildcard certificates, which only DNS-01 can issue.
+- **HTTP-01 as well, both on, falling back from one to the other (2026-12-26).** This
+  replaces "TLS-ALPN-01 only". A server behind a proxy that ends TLS, such as Cloudflare
+  in front of Waddle, never sees the CA's TLS-ALPN-01 handshake, but the proxy passes port
+  80's requests on, so HTTP-01 reaches it. Caddy, which Waddle replaces, enables both and
+  tries the other in a new order when one fails, so nobody has to know which one can pass;
+  goose-acme does the same. So does Go's autocert, once its `HTTPHandler` is on port 80.
+  rustls-acme and lego use one type for a name and don't try another. An order uses the
+  type that last worked, TLS-ALPN-01 at first since it needs no second port, and only a
+  challenge the CA finds invalid, or doesn't offer, leads to the other. The settings
+  `disable_http_challenge` and `disable_tlsalpn_challenge` have Caddy's names. Trade-off:
+  where only one type can pass, the first order after a start may fail one validation,
+  which counts against the CA's limit; and which type worked isn't kept across a restart.
+  Rejected: a setting that names the one type to use, which a config would have to get
+  right for each deployment. Still left out: DNS-01, and so wildcard certificates.
+- **One pair of hooks, with a tagged `Challenge` (2026-12-26).** `challenge_start` and
+  `challenge_end` take an `acme::Challenge`, `TlsAlpn01` or `Http01`. Goose has no optional
+  overloads, so a pair for each type would have every program define both, one of them doing
+  nothing. This breaks programs that call `acme::certificate` with a challenges value of
+  their own; those on `acme.serve` define no hooks. A token that isn't base64url fails the
+  order, since it becomes a path the program serves.
 
 ## The flow
 
@@ -90,6 +110,18 @@ one records the new decision here, saying which it replaces, and updates
   challenge. A failed order is tried again after a minute, doubling to an hour.
 - **The chooser is fixed-size (2026-11-03),** since `http::TlsServerOf` holds it before
   its resizable slots: up to 32 names, of up to 253 bytes.
+- **HTTP-01 answers ride the chooser's mail (2026-12-26).** The lane mails each worker's
+  chooser a challenge's key authorization as it starts and its token as it ends, and
+  `acme::answer`, which the worker's handler calls first, takes that mail and answers
+  `/.well-known/acme-challenge/<token>` from it, with 404 for a token it doesn't hold. The
+  worker needs no second mailbox, and a request that isn't for that path costs one prefix
+  comparison. The chooser holds 4 open challenges, the oldest dropped past that, since the
+  lane answers one authorization at a time: about 1.3 KB more a worker. A worker whose
+  mailbox is full misses the message, which the lane logs: a start missed fails the
+  challenge, which is tried again, and an end missed leaves a key authorization, which
+  isn't secret, answered until others push it out. Rejected: a table of the lane's that
+  the workers read, which would need a lock; and per-name entries in each `Choice`, 10 KB
+  a worker.
 
 ## The cache
 

@@ -32,7 +32,18 @@ a challenge found invalid:
   wait 1
   POST /authz/example.test
   stop example.test
-error: the challenge for example.test is invalid: urn:ietf:params:acme:error:incorrectResponse the test's answer
+  GET /dir
+  HEAD /nonce
+  POST /account
+  POST /order
+  POST /authz/example.test
+  serve example.test at /.well-known/acme-challenge/h_example_test
+  POST /http/example.test
+  POST /authz/example.test
+  wait 1
+  POST /authz/example.test
+  stop example.test's h_example_test
+error: the tls-alpn-01 challenge for example.test is invalid: urn:ietf:params:acme:error:incorrectResponse the test's answer; then the http-01 challenge for example.test is invalid: urn:ietf:params:acme:error:incorrectResponse the test's answer
 challenges still served: 0
 an order refused:
   GET /dir
