@@ -24,7 +24,7 @@ namespace acme;
 
 import std;
 import os;
-import hash from "github.com/kaitk/goose-hash@v0.0.6";
+import hash from "github.com/kaitk/goose-hash@v0.0.10";
 
 extern fn private_c(path: const u8[:], directory: bool) -> bool = "ga_private";
 

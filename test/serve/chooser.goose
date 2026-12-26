@@ -4,9 +4,9 @@
 // its own; a client offering acme-tls/1 gets the challenge's certificate
 // while it lasts; and a name with no certificate, or none sent, is refused.
 import std;
-import hash from "github.com/kaitk/goose-hash@v0.0.6";
-import tls from "github.com/kaitk/goose-tls@v0.0.8";
-import http from "github.com/kaitk/goose-http@v0.6.2";
+import hash from "github.com/kaitk/goose-hash@v0.0.10";
+import tls from "github.com/kaitk/goose-tls@v0.0.11";
+import http from "github.com/kaitk/goose-http@v0.8.31";
 import http.tls;
 import acme from "../../";
 import acme.serve;
