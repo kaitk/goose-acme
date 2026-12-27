@@ -30,6 +30,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -113,6 +114,7 @@ class Tests:
         self.pool = concurrent.futures.ThreadPoolExecutor(jobs)
         self.jobs = jobs
         self.failed = set()
+        self.building = {}
 
     def report(self, test, label, problem=None, detail=""):
         name = f"{test.parent.name}/{test.stem}"
@@ -150,12 +152,16 @@ class Tests:
         exe = OUT / f"O{level}" / (test.stem + EXE)
         exe.parent.mkdir(parents=True, exist_ok=True)
         cc = ["--cc", os.environ["CC"]] if os.environ.get("CC") else []
-        code, out, err = run([self.goose, "build", f"-O{level}", *cc, "-o", exe, test])
+        # goose build writes a program's C to one file whatever the level
+        # (docs/goose-findings.md).
+        with self.building[test]:
+            code, out, err = run([self.goose, "build", f"-O{level}", *cc, "-o", exe, test])
         if code != 0:
             return out + err, None
         return None, run([exe])
 
     def check_programs(self, programs):
+        self.building = {f: threading.Lock() for f in programs}
         # The first build fetches the packages and compiles their C, which
         # every level shares. The rest find it built, rather than all
         # compiling it at once.

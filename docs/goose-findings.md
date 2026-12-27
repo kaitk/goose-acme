@@ -7,6 +7,10 @@ entry is deleted once the pin has its fix (`agents/goose.md`).
 
 ## Bugs
 
+- **Two `goose build`s of one program at once can fail** (v2026.6, `052dc6f`). Both write
+  the program's C to the same file under `GOOSE_HOME`'s `build/prog/`, even at different
+  `-O` levels, so the C compiler can read a file cut short. Work-around:
+  `test/run_tests.py` builds each test's levels one after the other.
 - **A typed function that leaves `run` doesn't compile outside a program's call
   path** (v2026.3, `8511ae3`; first recorded in goose-tls's findings). `goose check` of
   a file without `main`, or of a program that imports one, takes every fully typed

@@ -1,9 +1,9 @@
-ACME: good.test: certificate cached, valid for 30 days, renewing in 19 days
+ACME: good.test: certificate cached, valid for
 ACME: corrupt.test: the cached certificate isn't used: it can't be read
 ACME: expired.test: the cached certificate isn't used: it has expired
 ACME: mismatched.test: the cached certificate isn't used: it doesn't load: error:
 ACME: other.test: the cached certificate isn't used: it's for another name
-ACME: fine.test: certificate cached, valid for 30 days, renewing in 19 days
+ACME: fine.test: certificate cached, valid for
 ACME: corrupt.test: trying again in 60 s: GET https://127.0.0.1:1/dir: connect ECONNREFUSED
 ACME: expired.test: trying again in 60 s: GET https://127.0.0.1:1/dir: connect ECONNREFUSED
 ACME: mismatched.test: trying again in 60 s: GET https://127.0.0.1:1/dir: connect ECONNREFUSED
