@@ -32,10 +32,10 @@ let MAX_POLL_WAIT = 60;
 let TLS_ALPN_01 = 0;
 let HTTP_01 = 1;
 
-// The challenge type the last certificate was issued through, which the next
-// order tries first. A global is each thread's own (spec §11.2), so a lane
-// keeps its own, and a restart begins again with TLS-ALPN-01.
-var preferred_challenge = TLS_ALPN_01;
+// Whether certificate made a new account since the program last cleared this, on
+// this thread: an account accepts the CA's terms of service, which a program
+// may want to say.
+var account_made = false;
 
 // After certificate failed, the fewest seconds to wait before calling it again,
 // on this thread: what the CA's Retry-After asked for with a 429 or 503, and at
@@ -105,12 +105,12 @@ fn certificate<I, C>(io: I&, challenges: C&, s: Settings) -> u8[>..], i64 {
 
 fn renew_time(from: i64, to: i64) -> i64 { to - (to - from) / 3 }
 
-// An order through the challenge type that last succeeded, and when the CA
-// finds that challenge invalid, or offers none of it, a new order through the
-// other, as Caddy does. A type s disables isn't tried. Both use one account.
+// An order through HTTP-01, and when the CA finds that challenge invalid, or
+// offers none of it, a new order through TLS-ALPN-01. A type s disables isn't
+// tried. Both use one account.
 fn ordered<I, C>(io: I&, challenges: C&, s: Settings) -> u8[>..] {
     var kinds: i64[..2] = [];
-    for k in [preferred_challenge, 1 - preferred_challenge] {
+    for k in [HTTP_01, TLS_ALPN_01] {
         if !(k == HTTP_01 && s.disable_http_challenge) && !(k == TLS_ALPN_01 && s.disable_tlsalpn_challenge) { kinds.push(k); }
     }
     guard kinds.len > 0 else { fail("both challenge types are disabled"); }
@@ -123,7 +123,6 @@ fn ordered<I, C>(io: I&, challenges: C&, s: Settings) -> u8[>..] {
         var refused = false;
         let errors = run() { let got = order(io, challenges, ses, s, kind, refused); pem.append(got); };
         if errors.len == 0 {
-            preferred_challenge = kind;
             retry_after = 0;
             return pem;
         }
@@ -261,6 +260,7 @@ fn account<I>(io: I&, ses: Session&, s: Settings, r: Response&) {
     payload.push('}');
     post(io, ses, ses.new_account, payload, r);
     expect(r, 200, 201, "newAccount");
+    if r.status == 201 { account_made = true; }
     guard r.location.len > 0 else { fail("newAccount gave no account URL"); }
     ses.kid.append(r.location);
 }

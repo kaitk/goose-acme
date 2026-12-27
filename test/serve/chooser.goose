@@ -2,7 +2,10 @@
 // chooser at the next ClientHello. A name gets its certificate, with h2 by
 // ALPN; a renewed certificate goes to new connections while an open one keeps
 // its own; a client offering acme-tls/1 gets the challenge's certificate
-// while it lasts; and a name with no certificate, or none sent, is refused.
+// while it lasts; and a name with no certificate, or none sent, is refused. The
+// chooser is a program's, with a certificate of its own beside the lane's. Then
+// 40 names, whose certificates don't all fit the worker's box at once; and a
+// worker without TLS, which gets none.
 import std;
 import hash from "github.com/kaitk/goose-hash@v0.0.10";
 import tls from "github.com/kaitk/goose-tls@v0.0.11";
@@ -11,6 +14,14 @@ import http.tls;
 import acme from "../../";
 import acme.serve;
 import check from "../check/";
+
+// A program's chooser: own.test's context is the program's, and every other
+// name the lane's.
+struct Beside { own: tls::Context }
+
+fn http::tls_hello(c: Beside&, conn: tls::Conn) {
+    if tls::server_name(conn) == "own.test" { tls::use_context(conn, c.own); } else { acme::choose(conn); }
+}
 
 fn pass(from: tls::Conn, to: tls::Conn) {
     var buf: u8[4096] = [0; 4096];
@@ -24,7 +35,7 @@ fn pass(from: tls::Conn, to: tls::Conn) {
 // A handshake from a client that trusts ca, offers protocols, and sends host
 // in SNI, with the chooser called at the server's HELLO; the connection pair
 // stays open when both ends finish.
-fn connect(base: tls::Context, chooser: acme::Chooser&, ca: const u8[:], protocols: const u8[:][:], host: const u8[:]) -> tls::Conn, tls::Conn, tls::Context {
+fn connect(base: tls::Context, chooser: Beside&, ca: const u8[:], protocols: const u8[:][:], host: const u8[:]) -> tls::Conn, tls::Conn, tls::Context {
     let cctx, ok = tls::client_trusting(ca, protocols);
     assert(ok);
     let c = tls::connect(cctx, host);
@@ -75,13 +86,21 @@ fn main() {
     let base, bok = tls::server(pcert, pkey, ["acme-tls/1"]);
     check::that("the base context, choosing", bok && tls::choose_context(base));
 
-    let box, err = http::mail_open(16, 512);
-    check::that("the chooser's box", err.code == 0);
-    var chooser = acme::Chooser { box: box, .. };
+    let box, err = http::mail_open(64, 512);
+    check::that("the worker's box", err.code == 0);
+    acme::joined = box;
+    var ocert: u8[>..] = [];
+    var okey:  u8[>..] = [];
+    self_signed("own.test", ocert, okey);
+    let own, ook = tls::server(ocert, okey, ["h2", "http/1.1"]);
+    var chooser = Beside { own: own };
     var seats = acme::Seats { .. };
-    seats.list.push(acme::Seat { to: http::address(box, 0) });
+    seats.list.push(acme::Seat { to: http::address(box, 0), .. });
 
     print("before any certificate:");
+    let co, so, xo = connect(base, chooser, ocert, ["h2", "http/1.1"], "own.test");
+    check::that("the program's own", ook && tls::peer_certificate(co) == ocert);
+    close(co, so, xo);
     let c0, s0, x0 = connect(base, chooser, pcert, ["h2", "http/1.1"], "a.test");
     close(c0, s0, x0);
 
@@ -146,11 +165,31 @@ fn main() {
     check::that("after the challenge, the base context's placeholder", tls::alpn(s7) == "acme-tls/1" && tls::peer_certificate(c7) == pcert);
     close(c7, s7, x7);
 
-    check::eq("choices", chooser.choices.len, 1);
-    http::mail_close(box);
-    for ch in chooser.choices {
-        if tls::ok(ch.cert) { tls::free(ch.cert); }
-        if tls::ok(ch.challenge) { tls::free(ch.challenge); }
-    }
+    check::eq("choices", acme::choices.len, 1);
+
+    print("40 names, for a box that already holds 30 messages:");
+    for i in 30 { acme::broadcast(seats, acme::CHALLENGE_END, tls::Context { .. }, "a.test"); }
+    var names: u8[>..] = [];
+    for i in 40 { format(names, "n", i, ".test "); }
+    let ctx3, ok3 = tls::server(cert2, key2, ["h2", "http/1.1"]);
+    var held: acme::Held[>..] = [];
+    held.push(acme::Held { names: names, ctx: ctx3, .. });
+    acme::send_all(seats, 0, held);
+    check::that("they don't all fit, and the worker is behind", seats.list[0].behind);
+    acme::take();
+    check::that("it has some", acme::choices.len > 1 && acme::choices.len < 41);
+    acme::send_all(seats, 0, held);
+    acme::take();
+    check::that("sent again, it has every one", !seats.list[0].behind && acme::choices.len == 41);
+
+    print("a worker without TLS:");
+    seats.list[0].tls = false;
+    acme::broadcast(seats, acme::CERT, ctx3, "plain.test");
+    check::that("it's mailed no certificate", !http::mail_pending(acme::joined));
+    tls::free(ctx3);
+
+    acme::leave();
+    check::eq("choices once it has left", acme::choices.len, 0);
+    tls::free(own);
     tls::free(base);
 }

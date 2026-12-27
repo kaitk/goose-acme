@@ -1,9 +1,9 @@
 # goose-acme
 
 ACME for [Goose](https://github.com/aardappel/goose): a server gets and renews its own
-certificates from Let's Encrypt, or any ACME CA, through TLS-ALPN-01 on the port it
-already serves, or HTTP-01 on port 80 where that can't pass, as behind Cloudflare, so one
-binary can face the internet without Caddy or nginx. The package does no network I/O: the
+certificates from Let's Encrypt, or any ACME CA, through HTTP-01 on port 80, or
+TLS-ALPN-01 on the port it already serves, so one binary can face the internet without
+Caddy or nginx. The package does no network I/O: the
 program's values carry each HTTPS request and serve each challenge, and the module
 `acme.socket` carries them with
 [goose-http](https://github.com/kaitk/goose-http)'s HTTP client. Keys, signatures,
@@ -27,12 +27,12 @@ How it works is in [architecture](docs/architecture.md), the choices behind it i
 | 🟢 | Orders (RFC 8555) | Account, order, authorizations, finalize, and the chain; ES256 JWS; `badNonce` retried; tested against Pebble 2.8.0. |
 | 🟢 | TLS-ALPN-01 (RFC 8737) | The challenge certificate from goose-tls, served by the program between `challenge_start` and `challenge_end`. Pebble validates it. |
 | 🟢 | HTTP-01 (RFC 8555, section 8.3) | The key authorization, served by the program at `/.well-known/acme-challenge/<token>` between the same two; a token that isn't base64url fails the order. Pebble validates it. |
-| 🟢 | Fallback between the two | Both are on: when the CA finds one invalid, a new order tries the other, and the one that worked goes first the next time. `disable_http_challenge` and `disable_tlsalpn_challenge` turn one off. Tested against Pebble both ways. |
+| 🟢 | Fallback between the two | Both are on: when the CA finds HTTP-01 invalid, a new order tries TLS-ALPN-01. `disable_http_challenge` and `disable_tlsalpn_challenge` turn one off. Tested against Pebble. |
 | 🟢 | Renewal | Two thirds into the certificate's validity, with the cached account. |
 | 🟢 | The cache | rustls-acme's file names and formats, or autocert's (`Settings.autocert`), each read both ways; directory 0700 and files 0600; each file written whole or not at all. |
 | 🟢 | External account binding | `Settings.eab_kid` and `eab_key`; Pebble checks it. |
 | 🟢 | Over goose-http's HTTP client | `acme.socket`, for a lane. |
-| 🟢 | A goose-http server answering challenges | `acme.serve`: a lane mails each worker's chooser the challenges and the certificates, which take effect at the next ClientHello, or for HTTP-01 at the next request `acme::answer` is given; tested against Pebble with both, renewing while it serves. Needs goose-http `v0.8.31`. |
+| 🟢 | A goose-http server answering challenges | `acme.serve`: a lane mails each worker the challenges and the certificates, which take effect at the next ClientHello, or for HTTP-01 at the next request `acme::answer` is given; beside certificates of the program's own, and with port 80 on a thread of its own, where it has them; tested against Pebble with both, renewing while it serves. Needs goose-http `v0.8.31`. |
 | 🟡 | Let's Encrypt | Its staging service reached through `acme.socket`: directory, nonce, account, and an order it refused by policy (2026-10-22). A whole certificate needs a public server answering challenges (task 001). |
 | 🔴 | DNS-01, wildcards | Out of scope ([decisions](docs/decisions.md#scope)). |
 
@@ -89,13 +89,13 @@ goose build server.goose
 The tag `v0.0.6` has everything marked 🟢 in the table above, and reaches Let's Encrypt's
 directory by name. `test/live/pebble.goose` is a whole program against Pebble,
 `test/live/serve.goose` a goose-http server on `acme.serve`, and
-`test/live/serve_fallback.goose` one that falls back to HTTP-01
+`test/live/serve_beside.goose` one with a certificate of its own beside the lane's
 ([architecture](docs/architecture.md#a-goose-http-server-acmeserve)).
 
-A program moving from `v0.0.5` changes its hooks, which now take an `acme::Challenge`:
-`challenge_start(challenges, c)` and `challenge_end(challenges, c)`. One on `acme.serve`
-sets `Plan.workers`, and either gives its requests to `acme::answer` first or sets
-`Plan.disable_http_challenge`.
+After `v0.0.6`, on `acme.serve`: `serve` takes the certificates as text of their own,
+`plan_certificate` adds to that text, `answer` takes no server and leaves a token it
+doesn't know to the program, and an order tries HTTP-01 first, so a server that doesn't
+call `answer` on port 80 sets `Plan.disable_http_challenge`.
 
 ## API
 
@@ -114,7 +114,10 @@ All in namespace `acme`; each call's contract is in
 | `validity(pem) -> not_before, not_after, ok` | The first certificate's dates |
 | `run() { ... } -> Error[]`, `fail(message)` | Errors: a failing call leaves the innermost `run` with an `Error` |
 | `socket(ms)`, `socket(ca, ms)`, `free(io)` | In `acme.socket`: an `io` over goose-http's client, trusting OpenSSL's store or `ca` |
-| `Plan`, `plan_certificate(p, names)`, `serve(p) -> Service, error`, `tls_server(service)`, `answer(server, req, out) -> bool`, `release(server)`, `stop(service)` | In `acme.serve`: the lane, each worker's TLS server with its chooser, and the worker's answer to an HTTP-01 request |
+| `account_made` | Whether `certificate` has made a new account, on this thread, until the program clears it |
+| `Plan`, `plan_certificate(certificates, names)`, `serve(p, certificates) -> Service, error`, `stop(service)`, `placeholder() -> tls::Context, error` | In `acme.serve`: the lane, and the context that refuses a name with no certificate |
+| `tls_server(service)`, `release(server)`, or `join(service, with_tls)`, `choose(conn) -> bool`, `leave()` | In `acme.serve`: each worker's TLS server, or the same for a chooser of the program's own |
+| `answer(req, out) -> bool` | In `acme.serve`: a worker's answer to an HTTP-01 request |
 
 ## Layout
 
@@ -125,7 +128,7 @@ jws.goose       base64url, the JWK, and signed requests
 der.goose       PEM, and a certificate's dates
 cache.goose     rustls-acme's layout, autocert's, and their modes
 socket.goose    the module acme.socket: an io over goose-http's http.client
-serve.goose     the module acme.serve: the lane, and each worker's chooser
+serve.goose     the module acme.serve: the lane, and each worker's side of it
 shim/mode.c     chmod, until Goose's os module sets modes
 test/           the tests by area, the fake CA, and test/live/, which needs Pebble
 scripts/        the Goose pin, the test scripts, and the Pebble run

@@ -5,19 +5,19 @@ nothing cached: 0
   POST /account
   POST /order
   POST /authz/example.test
-  serve example.test (a 7-day certificate and its key)
-  POST /chal/example.test
+  serve example.test at /.well-known/acme-challenge/h_example_test
+  POST /http/example.test
   POST /authz/example.test
   wait 1
   POST /authz/example.test
-  stop example.test
+  stop example.test's h_example_test
   POST /authz/www.example.test
-  serve www.example.test (a 7-day certificate and its key)
-  POST /chal/www.example.test
+  serve www.example.test at /.well-known/acme-challenge/h_www_example_test
+  POST /http/www.example.test
   POST /authz/www.example.test
   wait 1
   POST /authz/www.example.test
-  stop www.example.test
+  stop www.example.test's h_www_example_test
   POST /order/1
   POST /finalize/1
   POST /order/1
@@ -36,19 +36,19 @@ when due:
   POST /account
   POST /order
   POST /authz/example.test
-  serve example.test (a 7-day certificate and its key)
-  POST /chal/example.test
+  serve example.test at /.well-known/acme-challenge/h_example_test
+  POST /http/example.test
   POST /authz/example.test
   wait 1
   POST /authz/example.test
-  stop example.test
+  stop example.test's h_example_test
   POST /authz/www.example.test
-  serve www.example.test (a 7-day certificate and its key)
-  POST /chal/www.example.test
+  serve www.example.test at /.well-known/acme-challenge/h_www_example_test
+  POST /http/www.example.test
   POST /authz/www.example.test
   wait 1
   POST /authz/www.example.test
-  stop www.example.test
+  stop www.example.test's h_www_example_test
   POST /order/1
   POST /finalize/1
   POST /order/1

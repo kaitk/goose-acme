@@ -1,8 +1,7 @@
-// Both challenge types against the fake CA: the other one, in a new order,
-// when the CA finds the first invalid or doesn't offer it; the type that
-// succeeded tried first the next time; no second order after any other
-// failure; types disabled; one account for both orders; and how long to wait
-// after a refusal.
+// Both challenge types against the fake CA: HTTP-01 first, whichever type
+// succeeded before; TLS-ALPN-01, in a new order, when the CA finds HTTP-01
+// invalid or doesn't offer it; no second order after any other failure; types
+// disabled; one account for both orders; and how long to wait after a refusal.
 import std;
 import hash from "github.com/kaitk/goose-hash@v0.0.10";
 import tls from "github.com/kaitk/goose-tls@v0.0.11";
@@ -26,7 +25,8 @@ fn attempt(label: const u8[:], fails: const u8[:], offers: const u8[:], s: acme:
     check::eq("challenges still served", site.started - site.ended, 0);
     check::eq("accounts", ca.accounts, if ca.jwk.len > 0 { 1 } else { 0 });
     if acme::retry_after > 0 { print("again in ", acme::retry_after, " s at the soonest"); }
-    print("next, ", if acme::preferred_challenge == acme::HTTP_01 { "HTTP-01" } else { "TLS-ALPN-01" }, " first");
+    check::that("an account made", acme::account_made == (ca.jwk.len > 0));
+    acme::account_made = false;
 }
 
 fn main() {
@@ -36,15 +36,14 @@ fn main() {
     let no_tls = acme::Settings { directory: fake::DIRECTORY, domains: one, disable_tlsalpn_challenge: true, .. };
     let neither = acme::Settings { directory: fake::DIRECTORY, domains: one, disable_http_challenge: true, disable_tlsalpn_challenge: true, .. };
 
-    attempt("TLS-ALPN-01 invalid", "tls-alpn-01", "", s);
-    attempt("again, HTTP-01 first", "tls-alpn-01", "", s);
     attempt("HTTP-01 invalid", "http-01", "", s);
+    attempt("again, HTTP-01 still first", "", "", s);
     attempt("only HTTP-01 offered", "", "http-01", s);
     attempt("only TLS-ALPN-01 offered", "", "tls-alpn-01", s);
-    attempt("TLS-ALPN-01 invalid, HTTP-01 not offered", "tls-alpn-01", "tls-alpn-01", s);
-    attempt("TLS-ALPN-01 invalid, HTTP-01 disabled", "tls-alpn-01", "", no_http);
+    attempt("HTTP-01 invalid, TLS-ALPN-01 not offered", "http-01", "http-01", s);
+    attempt("HTTP-01 invalid, TLS-ALPN-01 disabled", "http-01", "", no_tls);
     attempt("TLS-ALPN-01 disabled", "", "", no_tls);
-    attempt("HTTP-01 preferred, but disabled", "", "", no_http);
+    attempt("HTTP-01 disabled", "", "", no_http);
     attempt("both disabled", "", "", neither);
 
     print("an order refused, with no second one:");

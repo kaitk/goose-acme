@@ -22,7 +22,8 @@ fn main() {
 
     var plan = acme::Plan { .. };
     plan.directory.append("https://ca.test/dir");
-    acme::plan_certificate(plan, ["example.test"]);
-    let service, err = acme::serve(plan);
+    var certificates: u8[>..] = [];
+    acme::plan_certificate(certificates, ["example.test"]);
+    let service, err = acme::serve(plan, certificates);
     print("no workers: ", err);
 }

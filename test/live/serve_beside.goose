@@ -1,10 +1,11 @@
-// acme.serve falling back to HTTP-01 against Pebble, as behind a proxy that
-// ends TLS: nothing listens on 127.0.0.1:5001, where Pebble validates
-// TLS-ALPN-01, so the lane's first order fails and its second one's HTTP-01
-// challenges are answered on the server's plain port, 5002, where Pebble
-// validates them, through acme::answer in its handler. It serves the
-// certificate for both names on its TLS port, 5003; then renews it while it serves, without a
-// restart, since Pebble's certificates last 30 seconds. scripts/pebble.sh runs
+// acme.serve beside a program's own certificate, with HTTP-01 against Pebble:
+// a thread of its own, without TLS, listens on 127.0.0.1:5002, where Pebble
+// validates HTTP-01, joins the lane, and answers the challenges through
+// acme::answer. Nothing listens on 5001, where Pebble validates TLS-ALPN-01, as
+// behind a proxy that ends TLS. The workers serve the certificate for two names
+// on their TLS port, 5003, beside the program's own for own.test, and the lane
+// renews it while they serve, without a restart, since Pebble's certificates
+// last 30 seconds. scripts/pebble.sh runs
 // it, after test/live/serve.goose, against the same Pebble, which requires
 // external account binding, and passes the settings below in the environment.
 import std;
@@ -21,19 +22,39 @@ import check from "../check/";
 let PLAIN = 5002;
 let TLS = 5003;
 
-thread_fn worker(cfg: http::Config, service: acme::Service) {
-    var server = acme::tls_server(service);
+// own.test's context is the program's, and every other name the lane's.
+struct Beside { own: tls::Context }
+
+fn http::tls_hello(c: Beside&, conn: tls::Conn) {
+    if tls::server_name(conn) == "own.test" { tls::use_context(conn, c.own); } else { acme::choose(conn); }
+}
+
+struct Given { service: acme::Service, own: tls::Context }
+
+thread_fn worker(cfg: http::Config, given: Given) {
+    acme::join(given.service, true);
+    var server = http::tls_server(given.service.base, Beside { own: given.own });
     let e = http::serve_epoll(cfg, false, server) { ev, st, out =>
-        if ev.kind == http::REQUEST && !acme::answer(server, ev.req, out) {
-            http::respond(out, 200, "text/plain", "hello");
-        }
+        if ev.kind == http::REQUEST { http::respond(out, 200, "text/plain", "hello"); }
     };
-    acme::release(server);
+    acme::leave();
+    http::release(server);
     http::report(e);
 }
 
-thread_fn server(cfg: http::Config, service: acme::Service) {
-    http::run(cfg, service, worker);
+thread_fn server(cfg: http::Config, given: Given) {
+    http::run(cfg, given, worker);
+}
+
+thread_fn plain(cfg: http::Config, service: acme::Service) {
+    acme::join(service, false);
+    let e = http::serve_epoll(cfg, false) { ev, st, out =>
+        if ev.kind == http::REQUEST && !acme::answer(ev.req, out) {
+            http::respond(out, 404, "text/plain", "the program's");
+        }
+    };
+    acme::leave();
+    http::report(e);
 }
 
 fn setting(name: const u8[:]) -> u8[>..] {
@@ -103,18 +124,31 @@ fn main() {
     var minica: u8[>..] = [];
     guard read_file(setting("PEBBLE_CA"), minica) else { abort("can't read PEBBLE_CA"); }
     let cache = setting("ACME_CACHE");
-    var plan = acme::Plan { workers: 2, .. };
+    var ocert: u8[>..] = [];
+    var okey:  u8[>..] = [];
+    let made = tls::run() {
+        let k = tls::key_generate(tls::P256);
+        ocert.append(tls::self_signed(k, ["own.test"], 1));
+        okey.append(tls::key_pem(k));
+        tls::free(k);
+    };
+    let own, ook = tls::server(ocert, okey, ["http/1.1"]);
+    check::that("the program's own certificate", made.len == 0 && ook);
+
+    // Two TLS workers, and the plain thread.
+    var plan = acme::Plan { workers: 3, .. };
     plan.directory.append(setting("PEBBLE_DIRECTORY"));
     plan.ca.append(minica);
     plan.cache.append(cache);
     plan.eab_kid.append(setting("EAB_KID"));
     plan.eab_key.append(setting("EAB_KEY"));
-    acme::plan_certificate(plan, ["acme.test", "www.acme.test"]);
-    let service, err = acme::serve(plan);
+    var certificates: u8[>..] = [];
+    acme::plan_certificate(certificates, ["acme.test", "www.acme.test"]);
+    let service, err = acme::serve(plan, certificates);
     check::text("serve", err, "");
-    var cfg = http::Config { address: "127.0.0.1", port: PLAIN, workers: 2, .. };
-    cfg.listeners.push(http::Listener { port: TLS, tls: true });
-    thread_spawn(server, cfg, service);
+    thread_spawn(server, http::Config { address: "127.0.0.1", port: TLS, tls: true, workers: 2, .. }, Given { service: service, own: own });
+    check::that("the program's own is served at once", next_leaf(ocert, "own.test", "", 10) == ocert);
+    thread_spawn(plain, http::Config { address: "127.0.0.1", port: PLAIN, workers: 1, .. }, service);
 
     var session, sok = http::session_trusting(minica, 10000);
     let roots, rerr = http::get(session, setting("PEBBLE_ROOTS"));
@@ -124,10 +158,11 @@ fn main() {
     http::free(session);
 
     let first = next_leaf(root, "acme.test", "", 60);
-    check::that("a certificate, its HTTP-01 challenges answered by the server", first.len > 0);
+    check::that("a certificate, its HTTP-01 challenges answered by the plain thread", first.len > 0);
     check::that("the same for www.acme.test", leaf(root, "www.acme.test") == first);
-    check::text("the plain port's other paths, the program's", get("/"), "200 hello");
-    check::text("a token with no challenge", get("/.well-known/acme-challenge/nothing"), "404 no such challenge");
+    check::that("own.test still has the program's", leaf(ocert, "own.test") == ocert);
+    check::text("the plain port's other paths", get("/"), "404 the program's");
+    check::text("a token with no challenge", get("/.well-known/acme-challenge/nothing"), "404 the program's");
     check::that("the cache, an account and the certificate", count(cache) == 2);
 
     let renewed = next_leaf(root, "acme.test", first, 40);

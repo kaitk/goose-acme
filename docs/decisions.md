@@ -20,14 +20,17 @@ one records the new decision here, saying which it replaces, and updates
   80's requests on, so HTTP-01 reaches it. Caddy, which Waddle replaces, enables both and
   tries the other in a new order when one fails, so nobody has to know which one can pass;
   goose-acme does the same. So does Go's autocert, once its `HTTPHandler` is on port 80.
-  rustls-acme and lego use one type for a name and don't try another. An order uses the
-  type that last worked, TLS-ALPN-01 at first since it needs no second port, and only a
-  challenge the CA finds invalid, or doesn't offer, leads to the other. The settings
-  `disable_http_challenge` and `disable_tlsalpn_challenge` have Caddy's names. Trade-off:
-  where only one type can pass, the first order after a start may fail one validation,
-  which counts against the CA's limit; and which type worked isn't kept across a restart.
+  rustls-acme and lego use one type for a name and don't try another. Only a challenge the
+  CA finds invalid, or doesn't offer, leads to the other type. The settings
+  `disable_http_challenge` and `disable_tlsalpn_challenge` have Caddy's names.
   Rejected: a setting that names the one type to use, which a config would have to get
   right for each deployment. Still left out: DNS-01, and so wildcard certificates.
+- **HTTP-01 first, always (2026-12-27).** This replaces trying the type that last worked
+  first, TLS-ALPN-01 after a start. That was one value for the whole thread, which one
+  name's failure could flip for the others, and behind a proxy that ends TLS each start
+  spent one of the few failed validations the CA allows. HTTP-01 passes such a proxy, and
+  a server on the internet directly answers port 80 too, to redirect. Trade-off: a server
+  with no port 80 fails one validation an order unless it sets `disable_http_challenge`.
 - **One pair of hooks, with a tagged `Challenge` (2026-12-26).** `challenge_start` and
   `challenge_end` take an `acme::Challenge`, `TlsAlpn01` or `Http01`. Goose has no optional
   overloads, so a pair for each type would have every program define both, one of them doing
@@ -119,14 +122,26 @@ one records the new decision here, saying which it replaces, and updates
   429's or 503's `Retry-After` is waited out, up to a day. The cost: after fixing its DNS
   or firewall, an operator restarts the server or waits those minutes. Any other failure
   still starts at a minute.
-- **The chooser is fixed-size (2026-11-03),** since `http::TlsServerOf` holds it before
-  its resizable slots: up to 32 names, of up to 253 bytes.
-- **HTTP-01 answers ride the chooser's mail (2026-12-26).** The lane mails each worker's
-  chooser a challenge's key authorization as it starts and its token as it ends, and
+- **What the lane sent is in the worker thread's globals (2026-12-27).** This replaces a
+  fixed-size chooser of up to 32 names, which `http::TlsServerOf` holds before its
+  resizable slots. A global can grow, so a plan has no limit of names; its certificates
+  are passed to `serve` as text of their own rather than in `Plan`'s 4,096 bytes. And
+  `choose` and `answer` need no chooser, so a program can call them from its own
+  `http::tls_hello`, beside certificates it holds itself, and from a thread with no TLS
+  server, such as port 80's. The mailbox of a worker with TLS has room for every
+  certificate twice, and a certificate that still finds it full is sent again, rather
+  than dropped, once there's room. Trade-off: a thread joins one lane. Rejected: a list of
+  the program's certificates in the plan, which would have the lane read and watch files
+  for one program.
+- **A token the worker doesn't know is the program's (2026-12-27).** `acme::answer`
+  returns false for it, where it answered 404, so a server that redirects port 80 treats
+  it as any other path.
+- **HTTP-01 answers ride the worker's mail (2026-12-26).** The lane mails each worker a
+  challenge's key authorization as it starts and its token as it ends, and
   `acme::answer`, which the worker's handler calls first, takes that mail and answers
-  `/.well-known/acme-challenge/<token>` from it, with 404 for a token it doesn't hold. The
+  `/.well-known/acme-challenge/<token>` from it. The
   worker needs no second mailbox, and a request that isn't for that path costs one prefix
-  comparison. The chooser holds 4 open challenges, the oldest dropped past that, since the
+  comparison. The worker holds 4 open challenges, the oldest dropped past that, since the
   lane answers one authorization at a time: about 1.3 KB more a worker. A worker whose
   mailbox is full misses the message, which the lane logs: a start missed fails the
   challenge, which is tried again, and an end missed leaves a key authorization, which

@@ -60,12 +60,10 @@ and answers HTTP-01 on port 80 instead, which the proxy passes on.
 ## Which challenge an order uses
 
 Both types are on ([why](decisions.md#scope)). An order uses one type for all its
-authorizations: the one the last certificate was issued through on this thread
-(`acme::preferred_challenge`), at first TLS-ALPN-01. When the CA finds that challenge
-invalid, or offers none of that type, `certificate` makes one new order through the
-other. Any other failure, such as a CA that can't be reached or refuses the order, ends
-the call, since the other type wouldn't help. Both orders use one account. When both fail,
-the error gives both reasons.
+authorizations: HTTP-01. When the CA finds that challenge invalid, or offers none of that
+type, `certificate` makes one new order through TLS-ALPN-01. Any other failure, such as a
+CA that can't be reached or refuses the order, ends the call, since the other type
+wouldn't help. Both orders use one account. When both fail, the error gives both reasons.
 
 After a failure, `acme::retry_after` is the fewest seconds to wait before the next call,
 on this thread: the CA's `Retry-After` when it answered 429 or 503, at least 6 minutes
@@ -73,9 +71,10 @@ when a challenge was refused, and 0 otherwise.
 
 A type the program can't answer costs a failed attempt when it's tried, and Let's Encrypt
 limits those for each name, so a program that can answer only one turns the other off
-with `disable_http_challenge` or `disable_tlsalpn_challenge`. A fresh start tries
-TLS-ALPN-01 first again, so a server behind such a proxy should set
-`disable_tlsalpn_challenge` if it restarts often while a certificate is due.
+with `disable_http_challenge` or `disable_tlsalpn_challenge`.
+
+`acme::account_made` is true once `certificate` has made a new account on this thread,
+until the program clears it: an account accepts the CA's terms of service.
 
 ## HTTPS through acme.socket
 
@@ -169,61 +168,87 @@ thread_fn worker(cfg: http::Config, service: acme::Service) {
 var plan = acme::Plan { workers: 4, .. };
 plan.directory.append(acme::LETS_ENCRYPT);
 plan.cache.append("/var/lib/app/acme");
-acme::plan_certificate(plan, ["example.com"]);
-acme::plan_certificate(plan, ["www.example.com"]);
-let service, err = acme::serve(plan);
+var certificates: u8[>..] = [];
+acme::plan_certificate(certificates, ["example.com"]);
+acme::plan_certificate(certificates, ["www.example.com"]);
+let service, err = acme::serve(plan, certificates);
 var cfg = http::Config { port: 443, tls: true, workers: 4, .. };
 http::run(cfg, service, worker);
 ```
 
 | Call | Does |
 |---|---|
-| `Plan { directory, contacts, certificates, cache, autocert, eab_kid, eab_key, ca, protocols, workers, disable_http_challenge, disable_tlsalpn_challenge }` | `Settings` as flat text, for the lane's thread: contacts one a line; `certificates` one a line, its names separated by spaces; `ca`, PEM, trusted for the directory in place of OpenSSL's store; `protocols`, ALPN names separated by commas, `h2,http/1.1` when empty; `workers`, how many call `tls_server`, which must be set; the two flags as in `Settings` |
-| `plan_certificate(p, names)` | Adds a line for one certificate for `names`, lowercased |
-| `serve(p) -> Service, error` | Makes the context every connection is accepted from, and starts the lane; `error` is empty, or why it can't |
-| `tls_server(service)` | In a worker, before its loop: an `http::TlsServerOf<acme::Chooser>` whose chooser joins the lane |
-| `answer(server, req, out) -> bool` | In the worker's handler at `REQUEST`, before its own routes: answers a request for `/.well-known/acme-challenge/<token>`, and returns false, writing nothing, for any other path |
-| `release(server)` | Frees it once the loop has returned |
+| `Plan { directory, contacts, cache, autocert, eab_kid, eab_key, ca, protocols, workers, disable_http_challenge, disable_tlsalpn_challenge }` | `Settings` as flat text, for the lane's thread: contacts one a line; `ca`, PEM, trusted for the directory in place of OpenSSL's store; `protocols`, ALPN names separated by commas, `h2,http/1.1` when empty; `workers`, how many threads join the lane, which must be set; the two flags as in `Settings` |
+| `plan_certificate(certificates, names)` | Adds to the text a line for one certificate for `names`, lowercased and separated by spaces |
+| `serve(p, certificates) -> Service, error` | Makes the context every connection is accepted from, `Service.base`, and starts the lane; `error` is empty, or why it can't |
+| `tls_server(service)` | In a worker, before its loop: joins the lane, and gives an `http::TlsServerOf<acme::Chooser>` that serves the lane's certificates alone |
+| `release(server)` | Leaves the lane and frees the server, once the loop has returned |
+| `join(service, with_tls)` | In a worker, before its loop, in place of `tls_server`: joins the lane, with TLS for one that calls `choose`, or without it for one that only calls `answer` |
+| `choose(conn) -> bool` | In the program's own `http::tls_hello`: moves `conn` to the lane's context for its SNI name, and returns false, leaving it where it is, when there's none |
+| `answer(req, out) -> bool` | In a joined worker's handler at `REQUEST`, before its own routes: answers a request for an open HTTP-01 challenge, and returns false, writing nothing, for any other |
+| `leave()` | Leaves the lane, and frees what it sent, once the loop has returned |
 | `stop(service)` | Stops the lane once the workers have returned |
+| `placeholder() -> tls::Context, error` | What `serve` makes `Service.base` with, for a program that runs without the lane when all its certificates are its own |
 
 The lane serves each cached certificate that hasn't expired at once, then orders each
 one that is due, its renewal time past or none cached, and sleeps until the next. It
 orders nothing until `plan.workers` workers have joined, since the CA's check may reach
 any of them, and says so on stderr when that takes 10 seconds. It logs each certificate
-it serves, and each failure, to stderr, and tries a failed order again after a minute,
-or after `acme::retry_after` if that is longer, doubling to an hour. For each order it
-mails every worker the challenge's context while the CA checks it, and then the
-certificate's; a worker that joins later gets every certificate held. A connection moves
+it serves, a new account, and each failure, to stderr, and tries a failed order again
+after a minute, or after `acme::retry_after` if that is longer, doubling to an hour. For
+each order it mails every worker with TLS the challenge's context while the CA checks it,
+and then the certificate's; a worker that joins later gets every certificate held, and
+one whose mailbox was full gets them all again once it has room. A connection moves
 to the context for its SNI name, lowercased and without a final dot: a challenge while
 one lasts for a client that offers `acme-tls/1`, the certificate otherwise. One whose
 name has neither stays on the placeholder context, which offers only `acme-tls/1`, so a
-client that asks for h2 or HTTP/1.1 is refused.
+client that asks for h2 or HTTP/1.1 is refused. One that sends no ALPN completes its
+handshake with the placeholder, which is self-signed.
 
 For HTTP-01, the lane mails each worker a challenge's key authorization as it starts and
-its token as it ends, and logs how many workers miss either, their mailboxes full. The
-server answers it only if its handler calls `acme::answer`; one that doesn't sets
-`plan.disable_http_challenge`. The worker serves
-port 80 beside its TLS port, and its handler gives each request to `acme::answer`
-first, which takes the lane's mail and answers `/.well-known/acme-challenge/<token>`,
-on any listener: a `GET` or `HEAD` of a token whose challenge is open gets 200 with the
-key authorization as `application/octet-stream`, and any other request for that path
-404, including a token that isn't base64url or is percent-encoded. Every other path is
-the program's. A worker holds 4 open challenges, and drops the oldest for a fifth.
+its token as it ends, and logs how many workers miss either, their mailboxes full. A
+handler gives each request to `acme::answer` first, which takes the lane's mail: a `GET`
+or `HEAD` of `/.well-known/acme-challenge/<token>`, for a token whose challenge is open,
+gets 200 with the key authorization as `application/octet-stream`. Every other request is
+the program's, one for an unknown token included. A worker holds 4 open challenges, and
+drops the oldest for a fifth. A server that doesn't call `acme::answer` sets
+`plan.disable_http_challenge`.
+
+Port 80 can be a listener of the workers', beside their TLS port, or a thread's of its
+own, which joins without TLS and counts in `plan.workers`:
 
 ```goose
-thread_fn worker(cfg: http::Config, service: acme::Service) {
-    var server = acme::tls_server(service);
-    let e = http::serve_epoll(cfg, false, server) { ev, st, out =>
-        if ev.kind == http::REQUEST && !acme::answer(server, ev.req, out) { ... }
+thread_fn plain(cfg: http::Config, service: acme::Service) {
+    acme::join(service, false);
+    let e = http::serve_epoll(cfg, false) { ev, st, out =>
+        if ev.kind == http::REQUEST && !acme::answer(ev.req, out) { ... }
     };
-    acme::release(server);
+    acme::leave();
     http::report(e);
 }
-
-var plan = acme::Plan { workers: 4, .. };
-// directory, cache, and certificates as above
-let service, err = acme::serve(plan);
-var cfg = http::Config { port: 80, workers: 4, .. };
-cfg.listeners.push(http::Listener { port: 443, tls: true });
-http::run(cfg, service, worker);
 ```
+
+### Certificates of the program's own beside the lane's
+
+A program with contexts of its own gives `http::tls_server` a chooser of its own, which
+also decides what a name that's neither's gets:
+
+```goose
+struct Beside { own: tls::Context }
+
+fn http::tls_hello(c: Beside&, conn: tls::Conn) {
+    if tls::server_name(conn) == "own.example.com" { tls::use_context(conn, c.own); }
+    else { acme::choose(conn); }
+}
+
+thread_fn worker(cfg: http::Config, service: acme::Service, own: tls::Context) {
+    acme::join(service, true);
+    var server = http::tls_server(service.base, Beside { own: own });
+    let e = http::serve_epoll(cfg, fresh, server) { ev, st, out => ... };
+    acme::leave();
+    http::release(server);
+    http::report(e);
+}
+```
+
+`test/live/serve_beside.goose` is a whole program with both.

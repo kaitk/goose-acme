@@ -1,51 +1,3 @@
-TLS-ALPN-01 invalid:
-  GET /dir
-  HEAD /nonce
-  POST /account
-  POST /order
-  POST /authz/example.test
-  serve example.test (a 7-day certificate and its key)
-  POST /chal/example.test
-  POST /authz/example.test
-  wait 1
-  POST /authz/example.test
-  stop example.test
-  POST /order
-  POST /authz/example.test
-  serve example.test at /.well-known/acme-challenge/h_example_test
-  POST /http/example.test
-  POST /authz/example.test
-  wait 1
-  POST /authz/example.test
-  stop example.test's h_example_test
-  POST /order/1
-  POST /finalize/1
-  POST /order/1
-  POST /cert/1
-a certificate: ok
-challenges still served: 0
-accounts: 1
-next, HTTP-01 first
-again, HTTP-01 first:
-  GET /dir
-  HEAD /nonce
-  POST /account
-  POST /order
-  POST /authz/example.test
-  serve example.test at /.well-known/acme-challenge/h_example_test
-  POST /http/example.test
-  POST /authz/example.test
-  wait 1
-  POST /authz/example.test
-  stop example.test's h_example_test
-  POST /order/1
-  POST /finalize/1
-  POST /order/1
-  POST /cert/1
-a certificate: ok
-challenges still served: 0
-accounts: 1
-next, HTTP-01 first
 HTTP-01 invalid:
   GET /dir
   HEAD /nonce
@@ -73,13 +25,11 @@ HTTP-01 invalid:
 a certificate: ok
 challenges still served: 0
 accounts: 1
-next, TLS-ALPN-01 first
-only HTTP-01 offered:
+an account made: ok
+again, HTTP-01 still first:
   GET /dir
   HEAD /nonce
   POST /account
-  POST /order
-  POST /authz/example.test
   POST /order
   POST /authz/example.test
   serve example.test at /.well-known/acme-challenge/h_example_test
@@ -95,7 +45,27 @@ only HTTP-01 offered:
 a certificate: ok
 challenges still served: 0
 accounts: 1
-next, HTTP-01 first
+an account made: ok
+only HTTP-01 offered:
+  GET /dir
+  HEAD /nonce
+  POST /account
+  POST /order
+  POST /authz/example.test
+  serve example.test at /.well-known/acme-challenge/h_example_test
+  POST /http/example.test
+  POST /authz/example.test
+  wait 1
+  POST /authz/example.test
+  stop example.test's h_example_test
+  POST /order/1
+  POST /finalize/1
+  POST /order/1
+  POST /cert/1
+a certificate: ok
+challenges still served: 0
+accounts: 1
+an account made: ok
 only TLS-ALPN-01 offered:
   GET /dir
   HEAD /nonce
@@ -117,43 +87,43 @@ only TLS-ALPN-01 offered:
 a certificate: ok
 challenges still served: 0
 accounts: 1
-next, TLS-ALPN-01 first
-TLS-ALPN-01 invalid, HTTP-01 not offered:
+an account made: ok
+HTTP-01 invalid, TLS-ALPN-01 not offered:
   GET /dir
   HEAD /nonce
   POST /account
   POST /order
   POST /authz/example.test
-  serve example.test (a 7-day certificate and its key)
-  POST /chal/example.test
+  serve example.test at /.well-known/acme-challenge/h_example_test
+  POST /http/example.test
   POST /authz/example.test
   wait 1
   POST /authz/example.test
-  stop example.test
+  stop example.test's h_example_test
   POST /order
   POST /authz/example.test
-error: the tls-alpn-01 challenge for example.test is invalid: urn:ietf:params:acme:error:incorrectResponse the test's answer; then the authorization for example.test offers no http-01 challenge
+error: the http-01 challenge for example.test is invalid: urn:ietf:params:acme:error:incorrectResponse the test's answer; then the authorization for example.test offers no tls-alpn-01 challenge
 challenges still served: 0
 accounts: 1
 again in 360 s at the soonest
-next, TLS-ALPN-01 first
-TLS-ALPN-01 invalid, HTTP-01 disabled:
+an account made: ok
+HTTP-01 invalid, TLS-ALPN-01 disabled:
   GET /dir
   HEAD /nonce
   POST /account
   POST /order
   POST /authz/example.test
-  serve example.test (a 7-day certificate and its key)
-  POST /chal/example.test
+  serve example.test at /.well-known/acme-challenge/h_example_test
+  POST /http/example.test
   POST /authz/example.test
   wait 1
   POST /authz/example.test
-  stop example.test
-error: the tls-alpn-01 challenge for example.test is invalid: urn:ietf:params:acme:error:incorrectResponse the test's answer
+  stop example.test's h_example_test
+error: the http-01 challenge for example.test is invalid: urn:ietf:params:acme:error:incorrectResponse the test's answer
 challenges still served: 0
 accounts: 1
 again in 360 s at the soonest
-next, TLS-ALPN-01 first
+an account made: ok
 TLS-ALPN-01 disabled:
   GET /dir
   HEAD /nonce
@@ -173,8 +143,8 @@ TLS-ALPN-01 disabled:
 a certificate: ok
 challenges still served: 0
 accounts: 1
-next, HTTP-01 first
-HTTP-01 preferred, but disabled:
+an account made: ok
+HTTP-01 disabled:
   GET /dir
   HEAD /nonce
   POST /account
@@ -193,12 +163,12 @@ HTTP-01 preferred, but disabled:
 a certificate: ok
 challenges still served: 0
 accounts: 1
-next, TLS-ALPN-01 first
+an account made: ok
 both disabled:
 error: both challenge types are disabled
 challenges still served: 0
 accounts: 0
-next, TLS-ALPN-01 first
+an account made: ok
 an order refused, with no second one:
   GET /dir
   HEAD /nonce

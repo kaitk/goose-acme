@@ -9,12 +9,12 @@
 # - test/live/pebble.goose, with scripts/challenge.py answering TLS-ALPN-01
 #   on port 5001 from the files the program writes, after HTTP-01, which
 #   nothing answers, fails.
-# - test/live/serve.goose, a goose-http server on port 5001 that answers
-#   its challenges itself (acme.serve), with Pebble started again to require
-#   external account binding, with the key below.
-# - test/live/serve_fallback.goose, a goose-http server whose TLS is on 5003,
-#   so that TLS-ALPN-01 fails and it falls back to HTTP-01, which it answers
-#   on port 5002 itself (acme.serve), against the same Pebble.
+# - test/live/serve.goose, a goose-http server on port 5001 that falls back to
+#   TLS-ALPN-01 and answers it itself (acme.serve), with Pebble started again to
+#   require external account binding, with the key below.
+# - test/live/serve_beside.goose, a goose-http server whose TLS is on 5003,
+#   with a certificate of its own beside the lane's (acme.serve), and a thread
+#   that answers HTTP-01 on port 5002, against the same Pebble.
 #
 # Each program's output must be test/expected/<name>.out.
 #
@@ -140,8 +140,8 @@ mkdir -p "$work/run/serve-cache"
 run_live serve PEBBLE_DIRECTORY=https://localhost:14000/dir PEBBLE_CA="$ca" \
     PEBBLE_ROOTS=https://localhost:15000/roots/0 ACME_CACHE="$work/run/serve-cache" \
     EAB_KID="$eab_kid" EAB_KEY="$eab_key"
-fallback_cache=$(mktemp -d "$work/run/fallback-cache.XXXXXX")
-run_live serve_fallback PEBBLE_DIRECTORY=https://localhost:14000/dir PEBBLE_CA="$ca" \
-    PEBBLE_ROOTS=https://localhost:15000/roots/0 ACME_CACHE="$fallback_cache" \
+beside_cache=$(mktemp -d "$work/run/beside-cache.XXXXXX")
+run_live serve_beside PEBBLE_DIRECTORY=https://localhost:14000/dir PEBBLE_CA="$ca" \
+    PEBBLE_ROOTS=https://localhost:15000/roots/0 ACME_CACHE="$beside_cache" \
     EAB_KID="$eab_kid" EAB_KEY="$eab_key"
 echo "== pebble: passed"

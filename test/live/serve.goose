@@ -1,6 +1,7 @@
 // acme.serve against Pebble: a goose-http server on 127.0.0.1:5001, where
 // Pebble validates TLS-ALPN-01, gets a certificate for each of two names from
-// its own lane, answering the challenges itself, and serves each with h2 or
+// its own lane, answering the challenges itself once HTTP-01, for which
+// nothing listens on port 5002, has failed, and serves each with h2 or
 // HTTP/1.1 by ALPN; renews them while it serves, without a restart, since
 // Pebble's certificates last 30 seconds; keeps them in autocert's layout; and
 // binds its account with EAB, which this Pebble requires. scripts/pebble.sh
@@ -99,9 +100,10 @@ fn main() {
     plan.cache.append(cache);
     plan.eab_kid.append(setting("EAB_KID"));
     plan.eab_key.append(setting("EAB_KEY"));
-    acme::plan_certificate(plan, ["acme.test"]);
-    acme::plan_certificate(plan, ["WWW.acme.test"]);
-    let service, err = acme::serve(plan);
+    var certificates: u8[>..] = [];
+    acme::plan_certificate(certificates, ["acme.test"]);
+    acme::plan_certificate(certificates, ["WWW.acme.test"]);
+    let service, err = acme::serve(plan, certificates);
     check::text("serve", err, "");
     var cfg = http::Config { address: "127.0.0.1", port: PORT, tls: true, workers: 2, .. };
     thread_spawn(server, cfg, service);

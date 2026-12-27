@@ -33,10 +33,10 @@ let LETS_ENCRYPT_STAGING = "https://acme-staging-v02.api.letsencrypt.org/directo
 // one the CA knows (RFC 8555, section 7.3.4): the key identifier, and the
 // HMAC key in base64url, as the CA gives them.
 //
-// Both challenge types are on, as in Caddy: an order tries the one that last
-// succeeded, TLS-ALPN-01 first, and when the CA finds it invalid, a new order
-// tries the other. disable_http_challenge and disable_tlsalpn_challenge turn
-// one off where the program can't answer it, which saves the failed attempt.
+// Both challenge types are on, as in Caddy: an order tries HTTP-01, and when
+// the CA finds it invalid, a new order tries TLS-ALPN-01. disable_http_challenge
+// and disable_tlsalpn_challenge turn one off where the program can't answer it,
+// which saves the failed attempt.
 struct Settings {
     directory:                 const u8[:],
     contacts:                  const (const u8[:])[:],

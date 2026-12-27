@@ -1,4 +1,4 @@
-an HTTP-01 challenge for acme.test, left unanswered
+an HTTP-01 challenge, left unanswered
 errors: 0
 a certificate, by falling back to TLS-ALPN-01: ok
 lasting Pebble's 30 seconds: ok
@@ -7,6 +7,7 @@ a server context from it, the key matching: ok
 no challenge files left: ok
 the same, from the cache: ok
 errors: 0
+an HTTP-01 challenge, left unanswered
 renewed when due: ok
 errors: 0
 cached files, one account and one certificate: 2

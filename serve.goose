@@ -23,8 +23,9 @@
 //   var plan = acme::Plan { workers: 4, .. };
 //   plan.directory.append(acme::LETS_ENCRYPT);
 //   plan.cache.append("/var/lib/app/acme");
-//   acme::plan_certificate(plan, ["example.com", "www.example.com"]);
-//   let service, err = acme::serve(plan);
+//   var certificates: u8[>..] = [];
+//   acme::plan_certificate(certificates, ["example.com", "www.example.com"]);
+//   let service, err = acme::serve(plan, certificates);
 //   var cfg = http::Config { port: 443, tls: true, workers: 4, .. };
 //   http::run(cfg, service, worker);
 //
@@ -33,15 +34,23 @@
 // http/1.1 gets no_application_protocol, as Go's autocert refuses a name it
 // has no certificate for.
 //
-// The lane tries HTTP-01 when the CA can't validate TLS-ALPN-01, as behind a
-// proxy that ends TLS (acme::Settings). For that the server listens on port 80
-// too, and each worker's handler gives each request to acme::answer first,
-// which answers /.well-known/acme-challenge/<token> from the lane's mail, on
-// whichever listener it came:
+// The lane tries HTTP-01 first, which reaches a server behind a proxy that ends
+// TLS too (acme::Settings). For that the server answers port 80, where the
+// handler gives each request to acme::answer first, which answers
+// /.well-known/acme-challenge/<token> from the lane's mail. The workers can
+// listen on it beside their TLS port, or a thread of its own can, which joins
+// the lane without TLS and counts in plan.workers:
 //
-//   let e = http::serve_epoll(cfg, fresh, server) { ev, st, out =>
-//       if ev.kind == http::REQUEST && !acme::answer(server, ev.req, out) { ... }
+//   acme::join(service, false);
+//   let e = http::serve_epoll(cfg, fresh) { ev, st, out =>
+//       if ev.kind == http::REQUEST && !acme::answer(ev.req, out) { ... }
 //   };
+//   acme::leave();
+//
+// A program with certificates of its own beside these gives http::tls_server a
+// chooser of its own, whose http::tls_hello moves a connection to one of the
+// program's contexts or calls acme::choose, and decides what any other name
+// gets; its workers call acme::join(service, true) and acme::leave.
 namespace acme;
 
 import std;
@@ -55,18 +64,15 @@ let ACME_TLS = "acme-tls/1";
 // What serve's lane gets, and from where: the settings of acme::Settings, as
 // flat text, since the plan crosses to the lane's thread. contacts and ca may
 // be empty: ca, PEM, is what the directory's certificate chains to, for a
-// test CA; without it the lane trusts OpenSSL's store. certificates holds a
-// line for each certificate, its names separated by spaces (plan_certificate);
-// protocols the ALPN names each certificate's context offers, separated by
-// commas, "h2,http/1.1" when empty; the two disable_ flags as in
-// acme::Settings: a server without a plain port 80 that calls acme::answer
-// sets disable_http_challenge. workers is how many call tls_server, which must
-// be set: the lane orders nothing until all have, since the CA's check may
-// reach any of them.
+// test CA; without it the lane trusts OpenSSL's store. protocols holds the ALPN
+// names each certificate's context offers, separated by commas, "h2,http/1.1"
+// when empty; the two disable_ flags as in acme::Settings: a server without a
+// plain port 80 that calls acme::answer sets disable_http_challenge. workers is
+// how many threads call join or tls_server, which must be set: the lane orders
+// nothing until all have, since the CA's check may reach any of them.
 struct Plan {
     directory:                 u8[..1024],
     contacts:                  u8[..1024],
-    certificates:              u8[..4096],
     cache:                     u8[..1024],
     autocert:                  bool = false,
     eab_kid:                   u8[..256],
@@ -78,58 +84,66 @@ struct Plan {
     disable_tlsalpn_challenge: bool = false,
 }
 
-// What each worker gets: the context its connections are accepted from, and
-// the lane's address. Flat, for http::run.
+// What each worker gets: the context its connections are accepted from, the
+// lane's address, and how many names the certificates have. Flat, for http::run.
 struct Service {
     base:   tls::Context,
     lane:   http::MailAddress,
     box:    http::Box,
+    names:  i64 = 0,
     thread: i64 = 0,
 }
 
-// Adds a certificate for names, lowercased, to p.
-fn plan_certificate(p: Plan&, names: const u8[:][:]) {
+// Adds a certificate for names, lowercased, to certificates, the text serve
+// takes: a line for each certificate, its names separated by spaces.
+fn plan_certificate(certificates: u8[>..]&, names: const u8[:][:]) {
     for name, i in names {
-        if i > 0 { p.certificates.push(' '); }
-        for c in name { p.certificates.push(if c >= 'A' && c <= 'Z' { c + 32 } else { c }); }
+        if i > 0 { certificates.push(' '); }
+        for c in name { certificates.push(if c >= 'A' && c <= 'Z' { c + 32 } else { c }); }
     }
-    p.certificates.push('\n');
+    certificates.push('\n');
 }
 
-// Starts the lane for p, and makes the context every connection is accepted
-// from, which tls_server's chooser moves to a certificate's. Returns the
-// service, or why it can't start.
-fn serve(p: Plan) -> Service, u8[>..] {
-    var first: u8[>..] = [];
+// Starts the lane for p and certificates (plan_certificate), and makes the
+// context every connection is accepted from, which the chooser moves to a
+// certificate's. Returns the service, or why it can't start.
+fn serve(p: Plan, certificates: const u8[:]) -> Service, u8[>..] {
     var names = 0;
     var long = false;
-    each_split(p.certificates, '\n') { line =>
-        each_split(line, ' ') {
-            if it.len > 0 { names++; long = long || it.len > 253; }
-            if first.len == 0 && it.len > 0 { first.append(it); }
-        };
+    each_split(certificates, '\n') { line =>
+        each_split(line, ' ') { if it.len > 0 { names++; long = long || it.len > 253; } };
     };
     guard names > 0 else { return Service { .. }, str("no certificates in the plan"); }
     guard p.workers > 0 else { return Service { .. }, str("the plan doesn't say how many workers there are"); }
-    guard names <= MOST_NAMES && !long else { return Service { .. }, str("a plan names at most ", MOST_NAMES, " names of up to 253 bytes"); }
-    var cert: u8[>..]            = [];
-    var key:  u8[>..]            = [];
-    var only: (const u8[:])[>..] = [];
-    only.push(first);
+    guard !long else { return Service { .. }, str("a name in the plan is longer than 253 bytes"); }
+    let base, why = placeholder();
+    guard why.len == 0 else { return Service { .. }, why; }
+    let box, err = http::mail_open(LANE_SLOTS, GRANT_SIZE);
+    guard err.code == 0 else { tls::free(base); return Service { .. }, str("the lane's mailbox: error ", err.code); }
+    var service = Service { base: base, lane: http::address(box, 0), box: box, names: names };
+    service.thread = thread_spawn(renewer, box, p, str(certificates));
+    return service, [];
+}
+
+// The context every connection is accepted from, for a chooser to move, or why
+// there's none: it offers only acme-tls/1, with a self-signed certificate that
+// names none of the program's hosts. serve makes one; a program that runs
+// without the lane when it has every certificate itself makes its own.
+fn placeholder() -> tls::Context, u8[>..] {
+    var cert: u8[>..] = [];
+    var key:  u8[>..] = [];
     let failed = tls::run() {
         let k = tls::key_generate(tls::P256);
-        cert.append(tls::self_signed(k, only, 1));
+        cert.append(tls::self_signed(k, ["placeholder.invalid"], 1));
         key.append(tls::key_pem(k));
         tls::free(k);
     };
-    for e in failed { return Service { .. }, str("a placeholder certificate: ", e.message); }
+    for e in failed { return tls::Context { .. }, str("a placeholder certificate: ", e.message); }
     let base, ok = tls::server(cert, key, [ACME_TLS]);
-    guard ok && tls::choose_context(base) else { return Service { .. }, str("a server context: ", tls::error_text()); }
-    let box, err = http::mail_open(LANE_SLOTS, GRANT_SIZE);
-    guard err.code == 0 else { tls::free(base); return Service { .. }, str("the lane's mailbox: error ", err.code); }
-    var service = Service { base: base, lane: http::address(box, 0), box: box };
-    service.thread = thread_spawn(renewer, box, p);
-    return service, [];
+    guard ok && tls::choose_context(base) else {
+        return tls::Context { .. }, str("a server context: ", tls::error_text());
+    }
+    return base, [];
 }
 
 // Stops the lane, once the workers have returned, and frees the context.
@@ -139,8 +153,9 @@ fn stop(service: Service) {
     tls::free(service.base);
 }
 
-// The worker's side: a chooser with a mailbox of its own, which joins the
-// lane, for http::tls_server.
+// The worker's side: a mailbox of its own, whose address it mails the lane, and
+// what the lane has mailed it. They are the thread's globals, since a chooser
+// sits in http::TlsServerOf, whose one resizable array is its slots.
 
 struct Choice {
     name:      u8[..256],
@@ -148,16 +163,14 @@ struct Choice {
     challenge: tls::Context,
 }
 
-// Fixed-size, as http::TlsServerOf holds it: a plan names at most MOST_NAMES.
-// answers are the HTTP-01 challenges open, the oldest first: the lane
-// answers one authorization at a time.
-struct Chooser {
-    box:     http::Box,
-    choices: Choice[..32],
-    answers: Answer[..4],
-}
+// The chooser of a program whose certificates are all the lane's.
+struct Chooser {}
 
-let MOST_NAMES = 32;
+var joined:  http::Box   = http::Box { .. };
+var choices: Choice[>..] = [];
+// The HTTP-01 challenges open, the oldest first: the lane answers one
+// authorization at a time.
+var answers: Answer[..4] = [];
 
 // What the lane mails a worker: a context for a name.
 struct Grant {
@@ -170,7 +183,13 @@ struct Grant {
 // token as it ends.
 struct Answer { text: u8[..320] }
 
-struct Seat { to: http::MailAddress }
+// A worker that joined: whether it serves TLS, and so gets contexts, and, for
+// the lane, whether a certificate didn't fit its box, which the lane sends again.
+struct Seat {
+    to:     http::MailAddress,
+    tls:    bool = true,
+    behind: bool = false,
+}
 
 let JOIN:               i32 = 1;
 let CERT:               i32 = 2;
@@ -179,54 +198,76 @@ let CHALLENGE_END:      i32 = 4;
 let HTTP_CHALLENGE:     i32 = 5;
 let HTTP_CHALLENGE_END: i32 = 6;
 let LANE_SLOTS:         i32 = 256;
-let CHOOSER_SLOTS:      i32 = 128;
+let WORKER_SLOTS:       i32 = 128;
 // Holds a Grant or an Answer.
 let GRANT_SIZE: i32 = 512;
 
 let CHALLENGE_PATH = "/.well-known/acme-challenge/";
 
-// The worker's TLS server, whose chooser joins the lane: call it in the
-// worker's thread, before its loop.
-fn tls_server(service: Service) -> http::TlsServerOf<Chooser> {
-    let box, err = http::mail_open(CHOOSER_SLOTS, GRANT_SIZE);
+// Joins the lane, in the worker's thread and once, before its loop: with_tls
+// for one that calls choose, and gets every certificate; without it only
+// answer has anything to give.
+fn join(service: Service, with_tls: bool) {
+    // Room for every name's certificate twice, beside the challenges'.
+    var slots = WORKER_SLOTS;
+    while with_tls && slots < 2 * service.names + 64 { slots *= 2; }
+    let box, err = http::mail_open(slots, GRANT_SIZE);
     http::exit_on_error(err);
-    let seat = Seat { to: http::address(box, 0) };
+    joined = box;
+    let seat = Seat { to: http::address(box, 0), tls: with_tls, .. };
     var sent = http::mail_send_value(service.lane, JOIN, seat);
     while sent == http::FULL {
         sleep_ms(1);
         sent = http::mail_send_value(service.lane, JOIN, seat);
     }
     if sent == http::TOO_LONG { abort("acme: a seat doesn't fit the lane's mailbox"); }
-    return http::tls_server(service.base, Chooser { box: box, .. });
 }
 
-// Frees the server, its chooser's contexts, and its mailbox, once its loop has
-// returned.
-fn release(server: http::TlsServerOf<Chooser>&) {
-    http::mail_close(server.chooser.box);
-    for ch in server.chooser.choices {
+// Leaves the lane, once the worker's loop has returned, and frees what it
+// mailed.
+fn leave() {
+    take();
+    http::mail_close(joined);
+    joined = http::Box { .. };
+    for ch in choices {
         if tls::ok(ch.cert) { tls::free(ch.cert); }
         if tls::ok(ch.challenge) { tls::free(ch.challenge); }
     }
-    server.chooser.choices.clear();
+    choices.clear();
+    answers.clear();
+}
+
+// The worker's TLS server for a program whose certificates are all the lane's,
+// which it joins: call it in the worker's thread, before its loop.
+fn tls_server(service: Service) -> http::TlsServerOf<Chooser> {
+    join(service, true);
+    return http::tls_server(service.base, Chooser { .. });
+}
+
+// Leaves the lane, and frees the server, once its loop has returned.
+fn release(server: http::TlsServerOf<Chooser>&) {
+    leave();
     http::release(server);
 }
 
-fn http::tls_hello(c: acme::Chooser&, conn: tls::Conn) {
-    if http::mail_pending(c.box) { acme::take(c); }
+fn http::tls_hello(c: acme::Chooser&, conn: tls::Conn) { acme::choose(conn); }
+
+// Moves conn, paused at its ClientHello, to the context for its SNI name: its
+// challenge's for a client that offers acme-tls/1, else its certificate's.
+// Returns false, leaving conn where it is, when the lane has mailed neither. A
+// program's own http::tls_hello calls it for the names that aren't the
+// program's.
+fn choose(conn: tls::Conn) -> bool {
+    if http::mail_pending(joined) { take(); }
     let sni = tls::server_name(conn);
     var name: u8[..256] = [];
-    acme::host_name(sni, name);
-    for &ch in c.choices {
-        if ch.name == name {
-            if tls::offers(conn, acme::ACME_TLS) {
-                if tls::ok(ch.challenge) { tls::use_context(conn, ch.challenge); }
-            } else if tls::ok(ch.cert) {
-                tls::use_context(conn, ch.cert);
-            }
-            return;
-        }
+    host_name(sni, name);
+    for &ch in choices {
+        guard ch.name == name else { continue; }
+        let ctx = if tls::offers(conn, ACME_TLS) { ch.challenge } else { ch.cert };
+        return tls::ok(ctx) && tls::use_context(conn, ctx);
     }
+    return false;
 }
 
 // SNI's name as the plan has it: lowercased, without a final dot. Empty for
@@ -238,41 +279,37 @@ fn host_name(sni: const u8[:], out: u8[..256]&) {
     for c in sni[..n] { out.push(if c >= 'A' && c <= 'Z' { c + 32 } else { c }); }
 }
 
-// Takes the lane's mail: each grant replaces the context the chooser held
-// for its name, which open connections keep until they close.
-fn take(c: Chooser&) {
-    http::mail_take(c.box) { key, tag, bytes =>
+// Takes the lane's mail: each grant replaces the context the worker held for
+// its name, which open connections keep until they close.
+fn take() {
+    http::mail_take(joined) { key, tag, bytes =>
         if tag == HTTP_CHALLENGE || tag == HTTP_CHALLENGE_END {
             var a = Answer { .. };
-            if http::mail_value(bytes, a) { note(c, tag, a); }
+            if http::mail_value(bytes, a) { note(tag, a); }
         } else {
             var g = Grant { .. };
-            if http::mail_value(bytes, g) { grant(c, tag, g); }
+            if http::mail_value(bytes, g) { grant(tag, g); }
         }
     };
 }
 
-// Answers req when it asks for an HTTP-01 challenge, at
-// /.well-known/acme-challenge/<token>: 200 with the key authorization while
-// the lane's challenge for the token lasts, 404 otherwise. Returns false,
-// writing nothing, for any other path, which the program serves. Call it at
-// REQUEST, before the program's own routes.
-fn answer(server: http::TlsServerOf<Chooser>&, req: const http::Request&, out: http::Reply) -> bool {
+// Answers req, a GET or HEAD of /.well-known/acme-challenge/<token>, with 200
+// and the key authorization while the lane's challenge for the token lasts.
+// Returns false, writing nothing, for any other request, which the program
+// serves. Call it at REQUEST, before the program's own routes.
+fn answer(req: const http::Request&, out: http::Reply) -> bool {
     let path = http::path_of(req.target);
     guard starts_with(path, CHALLENGE_PATH) else { return false; }
-    let c .= server.chooser;
-    if http::mail_pending(c.box) { take(c); }
+    if http::mail_pending(joined) { take(); }
     let token = path[CHALLENGE_PATH.len..];
-    if (req.method == "GET" || req.method == "HEAD") && is_base64url(token) {
-        for a in c.answers {
-            if token_of(a.text) == token {
-                http::respond(out, 200, "application/octet-stream", a.text);
-                return true;
-            }
+    guard (req.method == "GET" || req.method == "HEAD") && is_base64url(token) else { return false; }
+    for a in answers {
+        if token_of(a.text) == token {
+            http::respond(out, 200, "application/octet-stream", a.text);
+            return true;
         }
     }
-    http::respond(out, 404, "text/plain", "no such challenge");
-    return true;
+    return false;
 }
 
 // The token a key authorization begins with, or all of a token.
@@ -283,34 +320,30 @@ fn token_of(text: const u8[:]) -> const u8[:] {
 
 // Opens or closes the HTTP-01 challenge for a's token, dropping the oldest
 // when all are open.
-fn note(c: Chooser&, tag: i32, a: Answer) {
+fn note(tag: i32, a: Answer) {
     let token = token_of(a.text);
     var i = 0;
-    while i < c.answers.len {
-        if token_of(c.answers[i].text) == token { drop_answer(c, i); } else { i++; }
+    while i < answers.len {
+        if token_of(answers[i].text) == token { drop_answer(i); } else { i++; }
     }
     guard tag == HTTP_CHALLENGE else { return; }
-    if c.answers.len == c.answers.cap { drop_answer(c, 0); }
-    c.answers.push(a);
+    if answers.len == answers.cap { drop_answer(0); }
+    answers.push(a);
 }
 
-fn drop_answer(c: Chooser&, at: i64) {
-    for j in at..c.answers.len - 1 { c.answers[j] = c.answers[j + 1]; }
-    c.answers.pop();
+fn drop_answer(at: i64) {
+    for j in at..answers.len - 1 { answers[j] = answers[j + 1]; }
+    answers.pop();
 }
 
-fn grant(c: Chooser&, tag: i32, g: Grant) {
+fn grant(tag: i32, g: Grant) {
     var at = -1;
-    for &ch, i in c.choices { if ch.name == g.name { at = i; } }
+    for &ch, i in choices { if ch.name == g.name { at = i; } }
     if at < 0 {
-        if c.choices.len == MOST_NAMES {
-            if tls::ok(g.ctx) { tls::free(g.ctx); }
-            return;
-        }
-        c.choices.push(Choice { name: g.name, .. });
-        at = c.choices.len - 1;
+        choices.push(Choice { name: g.name, .. });
+        at = choices.len - 1;
     }
-    let ch .= c.choices[at];
+    let ch .= choices[at];
     if tag == CERT {
         if tls::ok(ch.cert) { tls::free(ch.cert); }
         ch.cert = g.ctx;
@@ -325,7 +358,7 @@ fn grant(c: Chooser&, tag: i32, g: Grant) {
 // A certificate the lane keeps: its names, the context it serves, when to
 // try for a new one, and how many tries in a row have failed.
 struct Held {
-    names:    u8[..1024],
+    names:    const u8[:],
     ctx:      tls::Context,
     next:     i64 = 0,
     failures: i64 = 0,
@@ -334,10 +367,10 @@ struct Held {
 // The workers that joined, as acme::certificate's challenges value.
 struct Seats { list: Seat[>..] }
 
-thread_fn renewer(box: http::Box, p: Plan) {
+thread_fn renewer(box: http::Box, p: Plan, certificates: u8[]) {
     var seats = Seats { .. };
     var held: Held[>..] = [];
-    each_split(p.certificates, '\n') { line => if line.len > 0 { var h = Held { .. }; h.names.append(line); held.push(h); } };
+    each_split(certificates, '\n') { line => if line.len > 0 { held.push(Held { names: line, .. }); } };
     let now0 = time() as i64;
     for &h in held { load(p, h, now0); }
     let late = time() as i64 + 10;
@@ -353,11 +386,15 @@ thread_fn renewer(box: http::Box, p: Plan) {
     while !http::mail_stopped(box) {
         joins(box, seats, held);
         prune(seats);
+        for i in seats.list.len {
+            if seats.list[i].behind { send_all(seats, i, held); }
+        }
         for &h in held {
-            if time() as i64 >= h.next { obtain(p, h, seats); }
+            if time() as i64 >= h.next && !http::mail_stopped(box) { obtain(p, h, seats); }
         }
         var wake = time() as i64 + 3600;
         for h in held { wake = min(wake, h.next); }
+        for s in seats.list { if s.behind { wake = min(wake, time() as i64 + 1); } }
         let ms = max(wake - (time() as i64), 1) * 1000;
         http::mail_wait(box, min(ms, 3600000) as i32);
     }
@@ -371,27 +408,39 @@ fn joins(box: http::Box, seats: Seats&, held: Held[:]) {
         var seat = Seat { .. };
         if tag == JOIN && http::mail_value(bytes, seat) {
             seats.list.push(seat);
-            for h in held {
-                if tls::ok(h.ctx) { each_split(h.names, ' ') { send(seats, seats.list.len - 1, CERT, h.ctx, it); }; }
-            }
+            send_all(seats, seats.list.len - 1, held);
         }
     };
 }
 
-// Mails seat i a reference of its own to ctx for name: false when its box
-// is full or closed, and the reference freed.
-fn send(seats: const Seats&, i: i64, tag: i32, ctx: tls::Context, name: const u8[:]) -> bool {
+// Mails seat i every certificate held, until its box is full.
+fn send_all(seats: Seats&, i: i64, held: Held[:]) {
+    seats.list[i].behind = false;
+    for h in held {
+        guard tls::ok(h.ctx) else { continue; }
+        each_split(h.names, ' ') {
+            if !seats.list[i].behind && it.len > 0 { send(seats, i, CERT, h.ctx, it); }
+        };
+    }
+}
+
+// Mails seat i, if it serves TLS, a reference of its own to ctx for name: false
+// when its box is full or closed, and the reference freed. A certificate that
+// finds the box full leaves the seat behind.
+fn send(seats: Seats&, i: i64, tag: i32, ctx: tls::Context, name: const u8[:]) -> bool {
+    guard seats.list[i].tls else { return true; }
     guard name.len <= 253 else { return false; }
     var g = Grant { ctx: if tls::ok(ctx) { tls::share(ctx) } else { ctx }, .. };
     g.name.append(name);
     let r = http::mail_send_value(seats.list[i].to, tag, g);
     guard r != http::SENT else { return true; }
     if tls::ok(g.ctx) { tls::free(g.ctx); }
+    if r == http::FULL && tag == CERT { seats.list[i].behind = true; }
     return false;
 }
 
-// Mails every seat.
-fn broadcast(seats: const Seats&, tag: i32, ctx: tls::Context, name: const u8[:]) {
+// Mails every seat that serves TLS.
+fn broadcast(seats: Seats&, tag: i32, ctx: tls::Context, name: const u8[:]) {
     for i in seats.list.len { send(seats, i, tag, ctx, name); }
 }
 
@@ -449,6 +498,10 @@ fn obtain(p: const Plan&, h: Held&, seats: Seats&) {
         not_after = to;
         renew_at = renew;
     };
+    if account_made {
+        account_made = false;
+        write_stderr(str("ACME: made an account at ", p.directory, ", accepting its terms of service\n"));
+    }
     let now = time() as i64;
     if failed.len == 0 {
         h.failures = 0;
@@ -492,7 +545,7 @@ fn days(seconds: i64) -> u8[>..] {
     return str(max(seconds, 0), " s");
 }
 
-fn acme::challenge_start(seats: const acme::Seats&, c) {
+fn acme::challenge_start(seats: acme::Seats&, c) {
     match c {
         TlsAlpn01 t => {
             let ctx, ok = tls::server(t.certificate, t.key, [acme::ACME_TLS]);
@@ -504,7 +557,7 @@ fn acme::challenge_start(seats: const acme::Seats&, c) {
     }
 }
 
-fn acme::challenge_end(seats: const acme::Seats&, c: acme::Challenge) {
+fn acme::challenge_end(seats: acme::Seats&, c: acme::Challenge) {
     match c {
         TlsAlpn01 t => { acme::broadcast(seats, acme::CHALLENGE_END, tls::Context { .. }, t.name); },
         Http01 h => { acme::tell(seats, acme::HTTP_CHALLENGE_END, h.token); },
