@@ -11,7 +11,7 @@
 // declares at the reference this file names:
 //
 //   import acme from "github.com/kaitk/goose-acme@<tag>";
-//   import http from "github.com/kaitk/goose-http@293c146499f9df81adb191d5565b6bf1ae523663";
+//   import http from "github.com/kaitk/goose-http@08dc25822a9d268920d6f2a0be798803655bbc09";
 //   import tls from "github.com/kaitk/goose-tls@b55ecfd414ff4fc7a75abab62f3ddce43b6ab232";
 //   import http.tls;
 //   import acme.serve;
@@ -38,7 +38,7 @@ namespace acme;
 
 import std;
 import os;
-import http from "github.com/kaitk/goose-http@293c146499f9df81adb191d5565b6bf1ae523663";
+import http from "github.com/kaitk/goose-http@08dc25822a9d268920d6f2a0be798803655bbc09";
 import tls from "github.com/kaitk/goose-tls@b55ecfd414ff4fc7a75abab62f3ddce43b6ab232";
 import .lane;
 import .socket;

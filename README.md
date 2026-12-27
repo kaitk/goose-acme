@@ -48,7 +48,7 @@ headers and libraries installed, as goose-tls asks
 import std;
 import hash from "github.com/kaitk/goose-hash@v0.0.10";
 import tls from "github.com/kaitk/goose-tls@b55ecfd414ff4fc7a75abab62f3ddce43b6ab232";
-import http from "github.com/kaitk/goose-http@293c146499f9df81adb191d5565b6bf1ae523663";
+import http from "github.com/kaitk/goose-http@08dc25822a9d268920d6f2a0be798803655bbc09";
 import acme from "github.com/kaitk/goose-acme@<tag>";
 import acme.socket;
 
@@ -144,7 +144,7 @@ tasks/          task tracking (tasks/README.md)
 | Goose compiler | `aardappel/goose` release `v2026.6` (`052dc6f`), which the scripts fetch ([setup](docs/development.md#set-up-the-goose-compiler)) | An official release builds the same on every platform |
 | goose-tls | `github.com/kaitk/goose-tls@b55ecfd414ff4fc7a75abab62f3ddce43b6ab232` | P-256 keys, ES256, the CSR, the challenge certificate, client TLS, and the table |
 | goose-hash | `github.com/kaitk/goose-hash@v0.0.10` | SHA-256 |
-| goose-http | `github.com/kaitk/goose-http@293c146499f9df81adb191d5565b6bf1ae523663`, in `socket.goose`, `serve.goose`, and the programs that import them | Its HTTP client, `http.client`, for `acme.socket`; its requests and replies, for `acme::answer` |
+| goose-http | `github.com/kaitk/goose-http@08dc25822a9d268920d6f2a0be798803655bbc09`, in `socket.goose`, `serve.goose`, and the programs that import them | Its HTTP client, `http.client`, for `acme.socket`; its requests and replies, for `acme::answer` |
 | Pebble | `v2.8.0`, in `scripts/pebble.sh` | The live test's CA |
 
 ## Credits
