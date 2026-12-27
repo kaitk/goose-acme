@@ -2,4 +2,40 @@ a CA that can't be reached: 60 120 240 480 960 1920 3600 3600 3600
 a challenge refused: 360 720 1440 2880 3600 3600 3600 3600 3600
 a Retry-After of two hours: 7200 7200 7200 7200 7200 7200 7200 7200 7200
 a Retry-After of ten days: 86400 86400 86400 86400 86400 86400 86400 86400 86400
-no workers: the plan doesn't say how many workers there are
+Retry-After: 120: 120
+Retry-After: -5: 0
+Retry-After: a date: 540
+Retry-After: a date gone by: 0
+Retry-After: soon: 0
+none due: -1
+names that keep failing: b b b a c b a c b a
+no names: no names to get certificates for
+  and no lane to stop: ok
+not a DNS name in lower case: ''
+not a DNS name in lower case: 'Example.test'
+not a DNS name in lower case: 'example.test.'
+not a DNS name in lower case: 'a..test'
+not a DNS name in lower case: '-a.test'
+not a DNS name in lower case: 'a-.test'
+not a DNS name in lower case: '*.example.test'
+not a DNS name in lower case: 'a_b.test'
+not a DNS name in lower case: 'a b.test'
+not a DNS name in lower case: 'a?b.test'
+not a DNS name in lower case: '127.0.0.1'
+not a DNS name in lower case: '::1'
+not a DNS name in lower case: 'https://example.test'
+not a DNS name in lower case: 'a/b'
+a label of 64 bytes, refused: ok
+and one of 63, taken: ok
+a name twice: the name example.test is there twice
+  and no lane to stop: ok
+no table: no table to set the certificates in
+  and no lane to stop: ok
+a directory over HTTP: the CA's directory isn't an https URL: http://127.0.0.1/dir
+  and no lane to stop: ok
+no cache: no directory to keep the certificates in
+  and no lane to stop: ok
+an empty protocol: not an ALPN protocol: 
+  and no lane to stop: ok
+a cache under a file, refused: ok
+a CA certificate that isn't one, refused: ok

@@ -1,39 +1,39 @@
-the worker's box: ok
 before any challenge:
-GET /.well-known/acme-challenge/tok1: left to the program, writing nothing: ok
-GET /: left to the program, writing nothing: ok
-GET /.well-known/acme-challengeX: left to the program, writing nothing: ok
-GET /.well-known/other: left to the program, writing nothing: ok
+GET /.well-known/acme-challenge/tok1: left to the program
+GET /.well-known/acme-challenge/: left to the program
+GET /: left to the program
+GET /.well-known/other: left to the program
 a challenge:
 GET /.well-known/acme-challenge/tok1: HTTP/1.1 200 OK, "tok1.thumb"
 HEAD /.well-known/acme-challenge/tok1: HTTP/1.1 200 OK, ""
 GET /.well-known/acme-challenge/tok1?x=1: HTTP/1.1 200 OK, "tok1.thumb"
 GET http://a.test/.well-known/acme-challenge/tok1: HTTP/1.1 200 OK, "tok1.thumb"
-POST /.well-known/acme-challenge/tok1: left to the program, writing nothing: ok
-DELETE /.well-known/acme-challenge/tok1: left to the program, writing nothing: ok
-GET /.well-known/acme-challenge/: left to the program, writing nothing: ok
-GET /.well-known/acme-challenge/tok: left to the program, writing nothing: ok
-GET /.well-known/acme-challenge/tok12: left to the program, writing nothing: ok
-GET /.well-known/acme-challenge/TOK1: left to the program, writing nothing: ok
-GET /.well-known/acme-challenge/tok1/: left to the program, writing nothing: ok
-GET /.well-known/acme-challenge/tok1.thumb: left to the program, writing nothing: ok
-GET /.well-known/acme-challenge/%74ok1: left to the program, writing nothing: ok
-GET /.well-known/acme-challenge/../tok1: left to the program, writing nothing: ok
-GET /.well-known/acme-challenge/tok1%00: left to the program, writing nothing: ok
-GET /.well-known/acme-challenge/./tok1: left to the program, writing nothing: ok
-GET /.well-known/acme-challenge/tok1 : left to the program, writing nothing: ok
-GET /x/.well-known/acme-challenge/tok1: left to the program, writing nothing: ok
-two at once, and one ended:
-GET /.well-known/acme-challenge/tok1: left to the program, writing nothing: ok
+POST /.well-known/acme-challenge/tok1: left to the program
+DELETE /.well-known/acme-challenge/tok1: left to the program
+GET /.well-known/acme-challenge/: left to the program
+GET /.well-known/acme-challenge/tok: left to the program
+GET /.well-known/acme-challenge/tok12: left to the program
+GET /.well-known/acme-challenge/TOK1: left to the program
+GET /.well-known/acme-challenge/tok1/: left to the program
+GET /.well-known/acme-challenge/tok1.thumb: left to the program
+GET /.well-known/acme-challenge/%74ok1: left to the program
+GET /.well-known/acme-challenge/../tok1: left to the program
+GET /.well-known/acme-challenge/tok1%00: left to the program
+GET /.well-known/acme-challenge/./tok1: left to the program
+GET /.well-known/acme-challenge/tok1 : left to the program
+GET /x/.well-known/acme-challenge/tok1: left to the program
+another in its place, and ended:
+GET /.well-known/acme-challenge/tok1: left to the program
 GET /.well-known/acme-challenge/tok2: HTTP/1.1 200 OK, "tok2.thumb"
-the same token again, replacing its own:
-GET /.well-known/acme-challenge/tok2: HTTP/1.1 200 OK, "tok2.other"
-open: 1
-five open, the oldest dropped:
-GET /.well-known/acme-challenge/tok2: left to the program, writing nothing: ok
-GET /.well-known/acme-challenge/tok3: HTTP/1.1 200 OK, "tok3.thumb"
-GET /.well-known/acme-challenge/tok6: HTTP/1.1 200 OK, "tok6.thumb"
-open: 4
-a TLS challenge's mail on the way, taken too:
-GET /.well-known/acme-challenge/tok6: left to the program, writing nothing: ok
-choices: 1
+GET /.well-known/acme-challenge/tok2: left to the program
+the longest token, and one byte more:
+answered: ok
+error: the challenge's token is too long
+not answered: ok
+nor the one before: ok
+asked by threads while it changes:
+no lane has ended yet: ok
+every answer whole: ok
+without a lane:
+GET /.well-known/acme-challenge/tok: left to the program
+stopped at once: ok

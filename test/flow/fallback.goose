@@ -4,7 +4,7 @@
 // disabled; one account for both orders; and how long to wait after a refusal.
 import std;
 import hash from "github.com/kaitk/goose-hash@v0.0.10";
-import tls from "github.com/kaitk/goose-tls@v0.0.11";
+import tls from "github.com/kaitk/goose-tls@b55ecfd414ff4fc7a75abab62f3ddce43b6ab232";
 import acme from "../../";
 import check from "../check/";
 import fake from "../fake/";

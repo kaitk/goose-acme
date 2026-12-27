@@ -1,7 +1,7 @@
 // acme::certificate, which can fail, outside acme::run doesn't compile.
 import std;
 import hash from "github.com/kaitk/goose-hash@v0.0.10";
-import tls from "github.com/kaitk/goose-tls@v0.0.11";
+import tls from "github.com/kaitk/goose-tls@b55ecfd414ff4fc7a75abab62f3ddce43b6ab232";
 import acme from "../../";
 import fake from "../fake/";
 

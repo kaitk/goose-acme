@@ -91,63 +91,54 @@ one records the new decision here, saying which it replaces, and updates
 
 ## Serving: acme.serve
 
-- **A lane, and a chooser per worker fed by mail (2026-11-03).** The module
-  `acme.serve` is the glue task 001 and Plod's task 049 left to the program. A lane
-  thread runs the flow for each certificate in the plan over `acme.socket`, and mails
-  every worker each context it makes: a certificate's, as it's issued or renewed, and a
-  challenge's while the CA checks it. Each worker's chooser has a mailbox of its own,
-  whose address it mails the lane as it starts, and takes the mail at the next
-  ClientHello, so no worker's loop changes, and new connections get a renewed
-  certificate while open ones keep theirs. A context crosses as a reference of the
-  worker's own (`tls::share`), which the chooser frees when another replaces it.
-  Rejected: files the chooser reads at each hello, as Plod's first run by hand did,
-  which costs a read per handshake.
-- **One certificate per line of the plan, chosen by SNI (2026-11-03).** autocert gets
-  one certificate a name, and a plan can ask for that or for one certificate for several
-  names. A name with no certificate yet, or a hello with no SNI or another name, keeps
-  the context every connection is accepted from: a placeholder that offers only
-  `acme-tls/1`, so a client asking for h2 or HTTP/1.1 is refused with
-  `no_application_protocol`, as autocert refuses a name it has none for. The lane orders
-  at once, rather than at a name's first hello as autocert does, so no visitor waits on
-  an order. A failed order is tried again after a minute, doubling to an hour.
-- **No order before every worker has joined (2026-12-27).** The CA's check can reach any
-  worker, and one that joins while the lane waits on the CA would answer 404 or refuse the
-  handshake, which costs a failed validation. So the lane waits as long as it takes,
-  saying so after 10 seconds, and `serve` refuses a plan without `workers`. It waited 5
-  seconds before, and not at all without `workers`. The cost: a program that names more
-  workers than it starts gets no certificate.
+- **A lane that sets certificates in the program's `tls::Table` (2026-12-27).** This
+  replaces a chooser in each worker, fed by the lane's mail (2026-11-03). The lane, a
+  thread of its own, runs the flow over `acme.socket`, and sets each certificate, and each
+  TLS-ALPN-01 challenge while the CA checks it, in one table that every worker chooses
+  from. A challenge is in place for all workers before the CA is told, so the lane doesn't
+  wait for workers to join or count them, no mailbox can be full, and the workers need
+  nothing of `acme.serve`'s. The program can set certificates of its own in the same table.
+  The cost: a lock in goose-tls, taken once a handshake.
+- **One certificate a name, each on its own (2026-12-27).** This replaces a plan whose
+  lines could name several. A name whose DNS is wrong then can't fail another's order, as
+  in autocert and Caddy. The names still share one lane, and so wait for each other's
+  tries: a try ends within 180 seconds, and the names that failed the fewest times go
+  first. Rejected: a thread a name, which would make many orders at once on one account
+  for a renewal that has weeks. `acme::certificate` still takes several names. The lane
+  orders at once, rather than at a name's first hello as autocert does, so no visitor
+  waits on an order.
+- **`Plan` has only what a server on `acme.serve` sets (2026-12-27).** Contacts, autocert's
+  layout, external account binding, and turning a challenge type off stay in `Settings`,
+  for a program that calls `acme::certificate` in a loop of its own.
+- **The open HTTP-01 challenge is in C, under a lock, and there is one (2026-12-27).** This
+  replaces mail to each worker (2026-12-26). `acme::answer` can run on any thread, and
+  Goose's globals are a thread's own, so `shim/lane.c` holds the key authorization. The
+  lane answers one authorization at a time, so a table of tokens would never hold a second.
+  Every request for that path takes the lock, for a comparison and a copy of at most 320
+  bytes. The same object holds the lane's stop and its end, with a condition variable, so a
+  stop wakes a wait at once.
+- **A stop can fail, and then nothing is freed (2026-12-27).** `acme::stop(service, ms)`
+  returns whether the lane has ended. The system's resolver can't be interrupted, so a stop
+  that always waited could hold up the server's exit, and one that freed anyway would have
+  the lane use freed memory. To end a request early, `acme.socket` drives goose-http's
+  client in turns of 100 milliseconds and looks at the stop in between. Rejected: closing
+  the socket from the stopping thread, whose descriptor could be another's by then.
+  A hook on goose-http's `Session` that ends a wait would make those turns unnecessary.
+- **A limit on a whole request, and on a whole order (2026-12-27).** This replaces a limit
+  on each wait, which a CA that sends a byte at a time never reaches.
+- **The cached certificates are set before `serve` returns (2026-12-27),** so a restart
+  serves them from its first handshake, and with the CA down. An unusable file costs a log
+  line and an order, never the start; only a cache that can't be written does, since each
+  restart would then order again and soon meet the CA's limit.
 - **A refused challenge waits longer (2026-12-27).** Let's Encrypt allows 5 failed
   validations of a name, and one more every 12 minutes, and an order that falls back can
-  cost two. So after a refusal the wait starts at 6 minutes, which stays within that. A
-  429's or 503's `Retry-After` is waited out, up to a day. The cost: after fixing its DNS
-  or firewall, an operator restarts the server or waits those minutes. Any other failure
-  still starts at a minute.
-- **What the lane sent is in the worker thread's globals (2026-12-27).** This replaces a
-  fixed-size chooser of up to 32 names, which `http::TlsServerOf` holds before its
-  resizable slots. A global can grow, so a plan has no limit of names; its certificates
-  are passed to `serve` as text of their own rather than in `Plan`'s 4,096 bytes. And
-  `choose` and `answer` need no chooser, so a program can call them from its own
-  `http::tls_hello`, beside certificates it holds itself, and from a thread with no TLS
-  server, such as port 80's. The mailbox of a worker with TLS has room for every
-  certificate twice, and a certificate that still finds it full is sent again, rather
-  than dropped, once there's room. Trade-off: a thread joins one lane. Rejected: a list of
-  the program's certificates in the plan, which would have the lane read and watch files
-  for one program.
-- **A token the worker doesn't know is the program's (2026-12-27).** `acme::answer`
-  returns false for it, where it answered 404, so a server that redirects port 80 treats
-  it as any other path.
-- **HTTP-01 answers ride the worker's mail (2026-12-26).** The lane mails each worker a
-  challenge's key authorization as it starts and its token as it ends, and
-  `acme::answer`, which the worker's handler calls first, takes that mail and answers
-  `/.well-known/acme-challenge/<token>` from it. The
-  worker needs no second mailbox, and a request that isn't for that path costs one prefix
-  comparison. The worker holds 4 open challenges, the oldest dropped past that, since the
-  lane answers one authorization at a time: about 1.3 KB more a worker. A worker whose
-  mailbox is full misses the message, which the lane logs: a start missed fails the
-  challenge, which is tried again, and an end missed leaves a key authorization, which
-  isn't secret, answered until others push it out. Rejected: a table of the lane's that
-  the workers read, which would need a lock; and per-name entries in each `Choice`, 10 KB
-  a worker.
+  cost two. So once the CA was asked to check a challenge and didn't find it valid, the wait
+  starts at 6 minutes. An error's `Retry-After` is waited out, up to a day. Any other
+  failure starts at a minute. The waits double to an hour. The cost: after fixing its DNS
+  or firewall, an operator restarts the server or waits. Failures aren't kept over a
+  restart, so a server that restarts in a loop can use up the CA's limit.
+- **A token that isn't the open one's is the program's (2026-12-27).** `acme::answer`
+  returns false for it, so a server that redirects port 80 treats it as any other path.
 
 ## The cache
 

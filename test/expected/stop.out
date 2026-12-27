@@ -1,0 +1,37 @@
+errors: 0
+a CA that never answers: 
+  busy: ok
+  then stopped: ok
+  promptly: ok
+one that drips its handshake: 
+  busy: ok
+  then stopped: ok
+  promptly: ok
+one that drips its response: 
+  busy: ok
+  then stopped: ok
+  promptly: ok
+one that's busy, between tries: 
+  busy: ok
+  then stopped: ok
+  promptly: ok
+silent, a request's limit: recv ETIMEDOUT
+  in time: ok
+a dripping handshake: recv ETIMEDOUT
+  in time: ok
+a dripping response: recv ETIMEDOUT
+  in time: ok
+silent, the limit on all: the time limit for the whole order passed
+  in time: ok
+no time left: the time limit for the whole order passed
+  in time: ok
+an endless response: a malformed HTTP response
+  in time: ok
+a large one: a malformed HTTP response
+  in time: ok
+a busy CA: 503, Retry-After 7
+  in time: ok
+one nobody trusts: TLS
+  in time: ok
+a wait past the limit: the time limit for the whole order passed
+  in time: ok

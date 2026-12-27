@@ -1,0 +1,16 @@
+placeholder: 
+errors: 0
+no certificate yet:
+  paused at its ClientHello: ok
+  nothing to choose: ok
+  refused, the alert: 112
+with one, as the lane sets it:
+  errors: 0
+  paused at its ClientHello: ok
+  chosen: ok
+  the handshake goes on: ok
+  with a ServerHello: ok
+  and the ALPN protocol: alpn
+neither moved nor refused:
+  paused at its ClientHello: ok
+  fails: ok

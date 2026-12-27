@@ -1,9 +1,10 @@
 # Development
 
-The package is Goose with a few lines of C, `shim/mode.c`, which `goose build`
+The package is Goose with a little C, `shim/mode.c` and `shim/lane.c`, which `goose build`
 compiles. It imports goose-tls, whose C needs OpenSSL 3.0 or later, and goose-hash, whose
 C `goose build` compiles too. The tests and the Pebble run have passed on macOS on arm64
-(2026-10-22) and on Linux x86_64 (2026-12-26); they haven't run on Windows yet.
+(2026-12-27) and on Linux x86_64 (2026-12-26, before `shim/lane.c`), and the tests that
+need no CA on Linux on arm64 (2026-12-27); they haven't run on Windows yet.
 
 ## Toolchain
 
@@ -80,14 +81,14 @@ The areas:
   account's thumbprint, an invalid challenge, and hostile tokens: a path that climbs
   out, a slash, a dot, padding, escapes, control bytes, and one past 256 bytes
   (`http01`).
-- `test/serve/`: `acme::choose` in one thread, called from a program's own chooser beside
-  its own certificate, and fed the lane's mail: a name's certificate with h2, a renewal
-  while an open connection keeps the old one, a challenge while it lasts, refusals, 40
-  names that don't fit the worker's box at once, and a worker without TLS (`chooser`);
-  `acme::answer` for HTTP-01: the key authorization while its challenge lasts, other
-  paths, other methods, and unknown, hostile, or escaped tokens left to the program, and
-  the oldest of five open challenges dropped (`answer`); and the waits after failures
-  (`retry`).
+- `test/serve/`: `acme::answer`: the key authorization while its challenge lasts, other
+  paths, other methods, and unknown, hostile, or escaped tokens left to the program, the
+  longest token, and four threads asking while the challenge changes (`answer`); a start
+  with the CA down, and with caches that are corrupt, expired (`test/data/expired.pem`),
+  mismatched, or for another name, each name tried and logged on its own (`cached`); a stop
+  while a CA says nothing, or sends a byte at a time, and `acme.socket`'s limits on time
+  and size against the same servers (`stop`); the placeholder under QUIC (`quic`); and the
+  waits after failures, whose turn it is, and what `serve` refuses (`retry`).
 - `test/socket/`: a program that imports `acme.socket` and calls nothing that can fail,
   which must build ([findings](goose-findings.md)).
 - `test/compile/`: `// error:` fixtures, programs that must not compile:
@@ -122,7 +123,7 @@ machine, and checks each one's output against `test/expected/<name>.out`:
 
 ```sh
 scripts/pebble.sh
-scripts/pebble.sh --record    # write test/expected/pebble.out, serve.out, serve_beside.out
+scripts/pebble.sh --record    # write each program's test/expected/<name>.out
 ```
 
 The first run builds Pebble and `pebble-challtestsrv` at the version the script names
@@ -130,33 +131,33 @@ The first run builds Pebble and `pebble-challtestsrv` at the version the script 
 its CA, which the program trusts, come from Pebble's module in Go's module cache. The
 script starts:
 
-- `pebble-challtestsrv` as Pebble's DNS on `127.0.0.1:8053`, answering every name with
-  `127.0.0.1`, with its own challenge servers off;
+- `pebble-challtestsrv` as Pebble's DNS on `127.0.0.1:8053`, answering every name but
+  `bad.test`, whose lookup fails, with `127.0.0.1`, with its own challenge servers off;
 - `scripts/challenge.py`, which answers TLS-ALPN-01 on `127.0.0.1:5001` with the
   certificate and key the program writes for each name while its challenge is live;
-- Pebble on `127.0.0.1:14000`, its certificates lasting 30 seconds, with
+- Pebble on `127.0.0.1:14000`, started again for each part below, with
   `PEBBLE_VA_NOSLEEP=1` and `PEBBLE_WFE_NONCEREJECT=0`, so the run neither waits nor
   meets a random `badNonce`.
 
 `test/live/pebble.goose` gets a certificate for `acme.test` and `www.acme.test`, trying
 HTTP-01 first, which nothing answers, and falling back to TLS-ALPN-01, gets
 it again from the cache, waits for its renewal time, about 20 seconds, and renews it
-with the cached account.
+with the cached account. Its account is bound with the key that the script names, which
+this Pebble requires, and its certificates last 30 seconds.
 
-Then the script stops `scripts/challenge.py`, and starts Pebble again requiring
-external account binding with the key it names. `test/live/serve.goose` serves HTTPS
-on `127.0.0.1:5001` with `acme.serve`, two workers answering TLS-ALPN-01 themselves once
-HTTP-01 has failed, for a certificate each for `acme.test` and `www.acme.test`, its
-account bound with EAB and its cache in autocert's layout. A client checks each name's
-certificate, h2 and HTTP/1.1 by ALPN, a refused name, and a request; then the program
-waits, up to 40 seconds, for a new connection to get the renewed certificate.
+Then the script stops `scripts/challenge.py`, and runs the programs on `acme.serve`, each
+for `acme.test` and `www.acme.test`:
 
-Against the same Pebble, `test/live/serve_beside.goose` serves TLS on `127.0.0.1:5003`
-with `acme.serve` and a certificate of its own for `own.test` beside the lane's. A thread
-without TLS joins the lane and answers HTTP-01 through `acme::answer` on
-`127.0.0.1:5002`, where Pebble validates it, for one certificate for `acme.test` and
-`www.acme.test`. A client checks each name's certificate, a plain request, and a token with
-no challenge; then the program waits, up to 40 seconds, for the renewed certificate.
+- `test/live/serve.goose` serves HTTPS on `127.0.0.1:5001` with two workers, which answer
+  TLS-ALPN-01 once HTTP-01 has failed. A client checks each name's certificate, h2 and
+  HTTP/1.1 by ALPN, refused names, and a request. Then the program waits, up to 40 seconds,
+  for new connections to get the renewed certificates while an open one goes on.
+- `test/live/serve_http.goose` answers HTTP-01 through `acme::answer` on `127.0.0.1:5002`,
+  and serves HTTPS on 5003, with `bad.test` as its first name, whose orders fail. The script
+  runs it again with Pebble stopped, when the certificates come from the cache.
+- `test/live/leave.goose` stops the lane during an order, which must take less than a
+  second. Then the script runs it 30 times with a stop that doesn't wait, after which
+  `main` returns while the lane works, and which must not crash.
 
 Logs and the caches are in `build/pebble/run/`. The ports must be free.
 

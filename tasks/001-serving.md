@@ -20,10 +20,9 @@ task 049). Both are done:
   through it, up to an order for `example.com`, which it refused by policy
   (2026-10-22).
 
-The program's glue is the module `acme.serve` (2026-11-03): a chooser per worker, fed
-by mail from the lane that runs `acme::certificate`, with each challenge's context and
-each certificate's. It needed goose-http `v0.5.17`, which gives `tls_hello` the
-worker's chooser rather than a copy, so what it takes from mail lasts.
+The program's glue is the module `acme.serve`: a lane that orders a certificate for each
+name and sets it in the `tls::Table` the workers choose from
+([architecture](../docs/architecture.md#a-goose-http-server-acmeserve)).
 `test/live/serve.goose` gets two certificates from Pebble through it and renews them
 while it serves. What remains is the run against Let's Encrypt's staging service from a
 public server.

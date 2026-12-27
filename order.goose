@@ -21,7 +21,7 @@ namespace acme;
 
 import std;
 import json;
-import tls from "github.com/kaitk/goose-tls@v0.0.11";
+import tls from "github.com/kaitk/goose-tls@b55ecfd414ff4fc7a75abab62f3ddce43b6ab232";
 
 // How many times a status is polled, and how long to wait between polls when
 // the CA's Retry-After doesn't say, and at most when it does.
@@ -34,12 +34,14 @@ let HTTP_01 = 1;
 
 // Whether certificate made a new account since the program last cleared this, on
 // this thread: an account accepts the CA's terms of service, which a program
-// may want to say.
+// may want to say, with terms, their URL, or "" when the CA gives none.
 var account_made = false;
+var terms: u8[..1024];
 
 // After certificate failed, the fewest seconds to wait before calling it again,
-// on this thread: what the CA's Retry-After asked for with a 429 or 503, and at
-// least REFUSED_WAIT when a challenge was refused; 0 otherwise.
+// on this thread: what the CA's Retry-After asked for with the error, and at
+// least REFUSED_WAIT once the CA was asked to check a challenge that it didn't
+// find valid; 0 otherwise.
 var retry_after = 0;
 
 // Let's Encrypt allows 5 failed validations of a name, and one more every 12
@@ -96,10 +98,18 @@ fn certificate<I, C>(io: I&, challenges: C&, s: Settings) -> u8[>..], i64 {
         let pem, renew = cached(s);
         if pem.len > 0 && now(io) < renew { return copy(pem), renew; }
     }
+    let pem, renew = issue(io, challenges, s);
+    if s.cache.len > 0 { cache_store(s.cache, cert_path(s), pem); }
+    return copy(pem), renew;
+}
+
+// certificate, but always a new one from s.directory, which the cache doesn't
+// get: for a caller that judges the cached one itself.
+fn issue<I, C>(io: I&, challenges: C&, s: Settings) -> u8[>..], i64 {
+    retry_after = 0;
     let pem = ordered(io, challenges, s);
     let from, to, ok = validity(chain_of(pem));
     guard ok else { fail("the CA's certificate has no validity that can be read"); }
-    if s.cache.len > 0 { cache_store(s.cache, cert_path(s), pem); }
     return copy(pem), renew_time(from, to);
 }
 
@@ -129,7 +139,6 @@ fn ordered<I, C>(io: I&, challenges: C&, s: Settings) -> u8[>..] {
         if i > 0 { why.append("; then "); }
         for e in errors { why.append(e.message); }
         guard refused else { break; }
-        retry_after = max(retry_after, REFUSED_WAIT);
     }
     fail(why);
     return pem;
@@ -144,6 +153,9 @@ fn open_session<I>(io: I&, ses: Session&, s: Settings) {
         keep(ses.new_nonce, root, "newNonce");
         keep(ses.new_account, root, "newAccount");
         keep(ses.new_order, root, "newOrder");
+        terms.clear();
+        let url = text(json::member(root, "meta"), "termsOfService");
+        if url.len <= terms.cap { terms.append(url); }
     };
     guard ses.new_nonce.len > 0 && ses.new_account.len > 0 && ses.new_order.len > 0 else {
         fail(str(s.directory, " lacks newNonce, newAccount, or newOrder"));
@@ -181,7 +193,7 @@ fn order<I, C>(io: I&, challenges: C&, ses: Session&, s: Settings, kind: i64, re
     };
     guard finalize.len > 0 else { fail("the order has no finalize URL"); }
     each_split(authorizations, '\n') { url =>
-        if url.len > 0 { authorize(io, challenges, ses, url, r, kind == HTTP_01, refused); }
+        if url.len > 0 { authorize(io, challenges, ses, s, url, r, kind == HTTP_01, refused); }
     };
 
     let status = poll(io, ses, order_url, "pending", r);
@@ -212,23 +224,22 @@ fn order<I, C>(io: I&, challenges: C&, ses: Session&, s: Settings, kind: i64, re
     return cert_file(s, key_pem, r.body);
 }
 
-// Loads the account key from the cache, or makes one and caches it, then
-// finds or creates the account, whose URL signs every request after.
+// Loads the account key from the cache, or makes one, in place of one that
+// can't be read too, and caches it, then finds or creates the account, whose
+// URL signs every request after.
 fn account<I>(io: I&, ses: Session&, s: Settings, r: Response&) {
     // The file holds DER in rustls-acme's layout, PEM in autocert's.
     var stored: u8[>..] = [];
     let path = account_path(s);
-    let have = path.len > 0 && cache_load(path, stored);
+    var have = path.len > 0 && cache_load(path, stored);
+    if have {
+        let unread = tls::run() { ses.key = tls::key_from_pem(if s.autocert { copy(stored) } else { pem(stored, PRIVATE_KEY) }); };
+        have = unread.len == 0;
+    }
     var xy:   u8[>..] = [];
     var made: u8[>..] = [];
     let failed = tls::run() {
-        if have && s.autocert {
-            ses.key = tls::key_from_pem(stored);
-        } else if have {
-            ses.key = tls::key_from_pem(pem(stored, PRIVATE_KEY));
-        } else {
-            ses.key = tls::key_generate(tls::P256);
-        }
+        if !have { ses.key = tls::key_generate(tls::P256); }
         xy.append(tls::public_xy(ses.key));
         if !have { made.append(tls::key_pem(ses.key)); }
     };
@@ -270,7 +281,7 @@ fn account<I>(io: I&, ses: Session&, s: Settings, r: Response&) {
 // validate it. The challenge is served only while this runs, failing or not.
 // Sets refused when the CA offers no such challenge or finds it invalid, which
 // the other type may not be.
-fn authorize<I, C>(io: I&, challenges: C&, ses: Session&, url: const u8[:], r: Response&, http01: bool, refused: bool&) {
+fn authorize<I, C>(io: I&, challenges: C&, ses: Session&, s: Settings, url: const u8[:], r: Response&, http01: bool, refused: bool&) {
     let kind: const u8[:] = if http01 { "http-01" } else { "tls-alpn-01" };
     post(io, ses, url, "", r);
     expect(r, 200, 200, url);
@@ -293,6 +304,10 @@ fn authorize<I, C>(io: I&, challenges: C&, ses: Session&, url: const u8[:], r: R
     };
     if status == "valid" { return; }
     guard status == "pending" else { fail(str("the authorization for ", name, " is ", status)); }
+    // The program serves a challenge only for a name it asked for.
+    var ours = false;
+    for d in s.domains { if d == name { ours = true; } }
+    guard ours else { fail(str("the CA asks to authorize ", name, ", which isn't in the order")); }
     guard challenge.len > 0 && token.len > 0 && name.len > 0 else {
         refused = true;
         fail(str("the authorization for ", name, " offers no ", kind, " challenge"));
@@ -325,6 +340,9 @@ fn authorize<I, C>(io: I&, challenges: C&, ses: Session&, url: const u8[:], r: R
         outcome.append(poll(io, ses, url, "pending", r));
     };
     challenge_end(challenges, served);
+    // The CA may have counted a failed validation, even when an error or a time
+    // limit hid it.
+    if outcome != "valid" { retry_after = max(retry_after, REFUSED_WAIT); }
     for e in errors { fail(e.message); }
     refused = outcome == "invalid";
     guard outcome == "valid" else {
@@ -382,7 +400,7 @@ fn post<I>(io: I&, ses: Session&, url: const u8[:], payload: const u8[:], r: Res
 // Fails unless r's status is lo or hi, with the CA's problem document.
 fn expect(r, lo: i64, hi: i64, what: const u8[:]) {
     guard r.status != lo && r.status != hi else { return; }
-    if r.status == 429 || r.status == 503 { retry_after = r.retry_after; }
+    retry_after = max(retry_after, r.retry_after);
     fail(str(what, ": HTTP ", r.status, problem_of(r.body)));
 }
 

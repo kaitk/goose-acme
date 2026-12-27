@@ -1,7 +1,7 @@
 #!/bin/sh
 # Runs every test that needs no CA, and fails on the first step that fails:
-# the typecheck of acme.goose, and of test/live/pebble.goose, which checks
-# socket.goose with goose-http, then the tests under test/<area>/
+# the typecheck of acme.goose, and of the programs in test/live/, which checks
+# socket.goose and serve.goose with goose-http, then the tests under test/<area>/
 # (test/run_tests.py, which reports all of its failures), whose builds check
 # the helpers in test/. scripts/pebble.sh runs test/live/ against Pebble.
 #

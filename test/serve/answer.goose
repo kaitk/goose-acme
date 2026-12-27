@@ -1,13 +1,13 @@
-// acme::answer, a worker's HTTP-01 answers, in one thread: the lane's mail
-// reaches the worker at the next request for a challenge, which gets the key
-// authorization while the challenge lasts; other paths, other methods, and
-// tokens that aren't one the lane sent, such as paths that would climb out or
-// escaped ones, are left to the program; and a fifth challenge open at once
-// drops the oldest. The worker serves no TLS.
+// acme::answer, port 80's side of HTTP-01: a challenge the lane opens is
+// answered at once, in any thread, with its key authorization, until the lane
+// closes it; another replaces it; and other paths, other methods, and tokens
+// that aren't exactly the open one, such as paths that would climb out or
+// escaped ones, are left to the program. Then a key authorization that doesn't
+// fit, and a service without a lane.
 import std;
 import hash from "github.com/kaitk/goose-hash@v0.0.10";
-import tls from "github.com/kaitk/goose-tls@v0.0.11";
-import http from "github.com/kaitk/goose-http@v0.8.31";
+import tls from "github.com/kaitk/goose-tls@b55ecfd414ff4fc7a75abab62f3ddce43b6ab232";
+import http from "github.com/kaitk/goose-http@293c146499f9df81adb191d5565b6bf1ae523663";
 import http.tls;
 import acme from "../../";
 import acme.serve;
@@ -15,84 +15,103 @@ import check from "../check/";
 
 let PREFIX = "/.well-known/acme-challenge/";
 
-// What answer does with a request: the response's status line and body, or
-// that it left the request to the program.
-fn ask(method: const u8[:], target: const u8[:]) {
+// What answer writes for a request, or "" when it leaves it to the program.
+fn answered(service: acme::Service, method: const u8[:], target: const u8[:]) -> u8[>..] {
     var out: u8[>..] = [];
     var keep = true;
     var st = http::Stream { .. };
     let reply = http::Reply { buf: out, common: "", keep_alive: keep, minor: 1, head: method == "HEAD", stream: st };
     let req = http::Request { method: method, target: target, minor: 1, keep_alive: true, body: 0, chunked: false,
                               expect: false, len: 0, fields: "" };
-    let answered = acme::answer(req, reply);
-    guard answered else {
-        check::that(str(method, " ", target, ": left to the program, writing nothing"), out.len == 0);
-        return;
-    }
-    let line = find(out, "\r\n");
+    let did = acme::answer(service, req, reply);
+    assert(did == (out.len > 0));
+    return out;
+}
+
+fn ask(service: acme::Service, method: const u8[:], target: const u8[:]) {
+    let out = answered(service, method, target);
+    guard out.len > 0 else { print(method, " ", target, ": left to the program"); return; }
     let head = find(out, "\r\n\r\n");
-    print(method, " ", target, ": ", out[..line], ", \"", out[head + 4..], "\"");
+    print(method, " ", target, ": ", out[..find(out, "\r\n")], ", \"", out[head + 4..], "\"");
 }
 
-fn http01(name: const u8[:], token: const u8[:], key_authorization: const u8[:]) -> acme::Challenge {
-    return acme::Challenge.Http01 { name: name, token: token, key_authorization: key_authorization };
+fn http01(token: const u8[:], key_authorization: const u8[:]) -> acme::Challenge {
+    return acme::Challenge.Http01 { name: "a.test", token: token, key_authorization: key_authorization };
 }
 
-fn start(seats: acme::Seats&, c: acme::Challenge) {
-    let failed = acme::run() { acme::challenge_start(seats, c); };
+fn start(a: acme::Answers&, token: const u8[:], key_authorization: const u8[:]) {
+    let failed = acme::run() { acme::challenge_start(a, http01(token, key_authorization)); };
     for e in failed { print("error: ", e.message); }
 }
 
+// Asks for one token until it's told to stop: every answer is whole.
+thread_fn asker(service: acme::Service) {
+    var whole = true;
+    var seen = 0;
+    while !acme::stopping(service.lane) {
+        let out = answered(service, "GET", str(PREFIX, "tok"));
+        guard out.len > 0 else { continue; }
+        seen++;
+        whole = whole && (ends_with(out, "\r\n\r\ntok.first") || ends_with(out, "\r\n\r\ntok.the-second"));
+    }
+    qput(whole && seen > 0);
+}
+
 fn main() {
-    let box, err = http::mail_open(16, 512);
-    check::that("the worker's box", err.code == 0);
-    acme::joined = box;
-    var seats = acme::Seats { .. };
-    seats.list.push(acme::Seat { to: http::address(box, 0), tls: false, .. });
+    let service = acme::Service { lane: acme::Lane { id: acme::lane_new_c() }, .. };
+    var a = acme::Answers { lane: service.lane, table: tls::Table { .. } };
 
     print("before any challenge:");
-    ask("GET", str(PREFIX, "tok1"));
-    ask("GET", "/");
-    ask("GET", "/.well-known/acme-challengeX");
-    ask("GET", "/.well-known/other");
+    ask(service, "GET", str(PREFIX, "tok1"));
+    ask(service, "GET", PREFIX);
+    ask(service, "GET", "/");
+    ask(service, "GET", "/.well-known/other");
 
     print("a challenge:");
-    start(seats, http01("a.test", "tok1", "tok1.thumb"));
-    ask("GET", str(PREFIX, "tok1"));
-    ask("HEAD", str(PREFIX, "tok1"));
-    ask("GET", str(PREFIX, "tok1?x=1"));
-    ask("GET", str("http://a.test", PREFIX, "tok1"));
-    ask("POST", str(PREFIX, "tok1"));
-    ask("DELETE", str(PREFIX, "tok1"));
+    start(a, "tok1", "tok1.thumb");
+    ask(service, "GET", str(PREFIX, "tok1"));
+    ask(service, "HEAD", str(PREFIX, "tok1"));
+    ask(service, "GET", str(PREFIX, "tok1?x=1"));
+    ask(service, "GET", str("http://a.test", PREFIX, "tok1"));
+    ask(service, "POST", str(PREFIX, "tok1"));
+    ask(service, "DELETE", str(PREFIX, "tok1"));
     for t in ["", "tok", "tok12", "TOK1", "tok1/", "tok1.thumb", "%74ok1", "../tok1", "tok1%00", "./tok1", "tok1 "] {
-        ask("GET", str(PREFIX, t));
+        ask(service, "GET", str(PREFIX, t));
     }
-    ask("GET", str("/x", PREFIX, "tok1"));
+    ask(service, "GET", str("/x", PREFIX, "tok1"));
 
-    print("two at once, and one ended:");
-    start(seats, http01("b.test", "tok2", "tok2.thumb"));
-    acme::challenge_end(seats, http01("a.test", "tok1", "tok1.thumb"));
-    ask("GET", str(PREFIX, "tok1"));
-    ask("GET", str(PREFIX, "tok2"));
+    print("another in its place, and ended:");
+    start(a, "tok2", "tok2.thumb");
+    ask(service, "GET", str(PREFIX, "tok1"));
+    ask(service, "GET", str(PREFIX, "tok2"));
+    acme::challenge_end(a, http01("tok2", "tok2.thumb"));
+    ask(service, "GET", str(PREFIX, "tok2"));
 
-    print("the same token again, replacing its own:");
-    start(seats, http01("b.test", "tok2", "tok2.other"));
-    ask("GET", str(PREFIX, "tok2"));
-    check::eq("open", acme::answers.len, 1);
+    print("the longest token, and one byte more:");
+    var token: u8[>..] = [];
+    push_n(token, 't', 276);
+    let thumb = ".0123456789012345678901234567890123456789012";
+    start(a, token, str(token, thumb));
+    check::that("answered", ends_with(answered(service, "GET", str(PREFIX, token)), thumb));
+    token.push('t');
+    start(a, token, str(token, thumb));
+    check::that("not answered", answered(service, "GET", str(PREFIX, token)).len == 0);
+    check::that("nor the one before", answered(service, "GET", str(PREFIX, token[1..])).len == 0);
 
-    print("five open, the oldest dropped:");
-    for t in ["tok3", "tok4", "tok5", "tok6"] { start(seats, http01("c.test", t, str(t, ".thumb"))); }
-    ask("GET", str(PREFIX, "tok2"));
-    ask("GET", str(PREFIX, "tok3"));
-    ask("GET", str(PREFIX, "tok6"));
-    check::eq("open", acme::answers.len, 4);
+    print("asked by threads while it changes:");
+    for i in 4 { thread_spawn(asker, service); }
+    for i in 20000 {
+        start(a, "tok", if i % 2 == 0 { "tok.first" } else { "tok.the-second" });
+        if i % 3 == 0 { acme::challenge_end(a, http01("tok", "")); }
+    }
+    start(a, "tok", "tok.first");
+    sleep_ms(100);
+    check::that("no lane has ended yet", !acme::lane_stop_c(service.lane.id, 0));
+    var whole = true;
+    for i in 4 { whole = qget<bool>() && whole; }
+    check::that("every answer whole", whole);
 
-    print("a TLS challenge's mail on the way, taken too:");
-    seats.list[0].tls = true;
-    acme::challenge_end(seats, acme::Challenge.TlsAlpn01 { name: "c.test", certificate: "", key: "" });
-    acme::challenge_end(seats, http01("c.test", "tok6", "tok6.thumb"));
-    ask("GET", str(PREFIX, "tok6"));
-    check::eq("choices", acme::choices.len, 1);
-
-    acme::leave();
+    print("without a lane:");
+    ask(acme::Service { .. }, "GET", str(PREFIX, "tok"));
+    check::that("stopped at once", acme::stop(acme::Service { .. }, 0));
 }

@@ -69,7 +69,9 @@ Several agents work in these repositories at once (2026-10-20).
   maintainer.
 - The package does no network I/O: sockets are goose-http's, and a gap there is fixed
   in goose-http, not worked around here. Its only C is `shim/mode.c`, until Goose's
-  `os` module can set a file's mode ([decisions](docs/decisions.md#the-cache)).
+  `os` module can set a file's mode ([decisions](docs/decisions.md#the-cache)), and
+  `shim/lane.c`, since Goose's globals are a thread's own
+  ([decisions](docs/decisions.md#serving-acmeserve)).
 
 ## Code conventions
 

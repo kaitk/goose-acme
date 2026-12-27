@@ -154,3 +154,26 @@ a certificate: ok
 challenges still served: 0
 and cached: ok
 errors: 0
+an account key that can't be read, replaced:
+  GET /dir
+  HEAD /nonce
+  POST /account
+  POST /order
+  POST /authz/example.test
+  POST /order/1
+  POST /finalize/1
+  POST /order/1
+  POST /cert/1
+a certificate: ok
+challenges still served: 0
+a new account: ok
+its terms: https://ca.test/terms
+an authorization for another name:
+  GET /dir
+  HEAD /nonce
+  POST /account
+  POST /order
+  POST /authz/example.test
+error: the CA asks to authorize elsewhere.test, which isn't in the order
+challenges still served: 0
+challenges served: 0

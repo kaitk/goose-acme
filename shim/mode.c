@@ -5,14 +5,9 @@
    could. On Windows, where these modes mean nothing, it does nothing and
    returns true: there the directory's ACL is the operator's to set.
    ga_mode, for the tests, gives a path's permission bits, or -1. */
-#include <stdbool.h>
-#include <stdint.h>
 #include <string.h>
 
-#pragma pack(push, 1)
-typedef struct { const uint8_t *data; int64_t len; } ga_bytes;
-#pragma pack(pop)
-_Static_assert(sizeof(ga_bytes) == sizeof(void *) + 8, "a Goose slice is { data, len }, packed");
+#include "acme.h"
 
 #if defined(_WIN32)
 bool ga_private(ga_bytes path, bool directory) {

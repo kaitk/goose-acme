@@ -1,0 +1,9 @@
+placeholder: 
+serve: 
+acme.test's certificate: ok
+www.acme.test's own: ok
+bad.test, refused: ok
+the plain port's other paths: 404 the program's
+a token with no challenge: 404 the program's
+the cache, an account and two certificates: 3
+stopped: ok

@@ -87,9 +87,17 @@ fn cache_load(path, out: u8[>..]&) -> bool {
     return true;
 }
 
-// Writes data to path in dir, making dir first, and both private.
-fn cache_store(dir, path: const u8[:], data: const u8[:]) {
+// Makes dir, and the directories above it that are missing, and makes dir
+// private.
+fn make_private(dir) {
+    for i in 1..dir.len { if dir[i] == '/' { make_dir(dir[..i]); } }
     guard make_dir(dir) && private_c(dir, true) else { fail(str("can't make ", dir, " a private directory")); }
+}
+
+// Writes data to path in dir, making dir first, and both private. The
+// directory is private before the file is there, whose own mode follows.
+fn cache_store(dir, path: const u8[:], data: const u8[:]) {
+    make_private(dir);
     guard write_file_atomic(path, data) && private_c(path, false) else { fail(str("can't write ", path)); }
 }
 
@@ -97,7 +105,7 @@ fn cache_store(dir, path: const u8[:], data: const u8[:]) {
 // modes: a directory rustls-acme wrote has them as the umask left them.
 fn cache_open(dir) {
     guard dir.len > 0 else { return; }
-    guard make_dir(dir) && private_c(dir, true) else { fail(str("can't make ", dir, " a private directory")); }
+    make_private(dir);
     var names: u8[>..] = [];
     guard list_dir(dir, names) else { fail(str("can't list ", dir)); }
     each_split(names, '\n') { name =>

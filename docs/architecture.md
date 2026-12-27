@@ -66,32 +66,38 @@ CA that can't be reached or refuses the order, ends the call, since the other ty
 wouldn't help. Both orders use one account. When both fail, the error gives both reasons.
 
 After a failure, `acme::retry_after` is the fewest seconds to wait before the next call,
-on this thread: the CA's `Retry-After` when it answered 429 or 503, at least 6 minutes
-when a challenge was refused, and 0 otherwise.
+on this thread: the `Retry-After` of the CA's error, at least 6 minutes once the CA was
+asked to check a challenge and didn't find it valid, and 0 otherwise.
 
 A type the program can't answer costs a failed attempt when it's tried, and Let's Encrypt
 limits those for each name, so a program that can answer only one turns the other off
 with `disable_http_challenge` or `disable_tlsalpn_challenge`.
 
 `acme::account_made` is true once `certificate` has made a new account on this thread,
-until the program clears it: an account accepts the CA's terms of service.
+until the program clears it: an account accepts the CA's terms of service, whose URL is
+`acme::terms`, or empty when the CA gives none.
+
+An authorization for a name that isn't in `settings.domains` ends the order, so the
+program serves no challenge for a name it didn't ask for.
 
 ## HTTPS through acme.socket
 
 The module `acme.socket` defines all of `io`'s calls on `acme::Socket`, which holds a
 session of goose-http's `http.client`
-([its API](https://github.com/kaitk/goose-http/blob/main/docs/api.md#an-http-client)),
-each wait limited to the milliseconds given: `acme::socket(ms)` trusts OpenSSL's store
-of certificate authorities, and `acme::socket(ca, ms)` only `ca`'s certificates, for a
-test CA. Its `exchange` sends a GET, a HEAD, or a POST of the body as
+([its API](https://github.com/kaitk/goose-http/blob/main/docs/api.md#an-http-client)):
+`acme::socket(ms)` trusts OpenSSL's store of certificate authorities, and
+`acme::socket(ca, ms)` only `ca`'s certificates, for a test CA. A request ends within
+`ms` milliseconds however slowly the CA sends: the lookup, the connection, the TLS
+handshake, and the response together, with a third of it at most for each of the name's
+addresses. `acme::limit(io, ms)` limits all that follows on `io`, waits included. Its `exchange` sends a GET, a HEAD, or a POST of the body as
 `application/jose+json`, and fills the `acme::Response` with the status, `Location`,
 `Replay-Nonce`, `Retry-After` in seconds, and the body, up to 1 MB. The session keeps
 its connection to the CA between requests. A response to a HEAD has no body, and one
 cut by a close without TLS's `close_notify` fails, as the client reads them. A failed
 request leaves `run` with the step and the reason in words, such as
 `connect ECONNREFUSED` or `resolve ENOENT (no such name)`. goose-http's `connect`
-resolves a directory's host name, such as Let's Encrypt's, with the system's resolver;
-the time limit doesn't bound the lookup.
+resolves a directory's host name, such as Let's Encrypt's, with the system's resolver,
+within 5 seconds.
 
 A program whose server isn't goose-http defines `exchange`, `wait`, and `now` on a
 value of its own, over its own HTTPS client.
@@ -113,11 +119,13 @@ With `settings.autocert`, they follow Go's `autocert.DirCache`, as Thruster keep
 | `acme_account+key` | The account key as PEM: PKCS#8 as the flow writes it, or SEC 1's `EC PRIVATE KEY` as autocert does |
 | the first domain, such as `example.com` | The certificate's key as PEM, either kind, then the chain, leaf first, and nothing after it |
 
-A domain that isn't a file name, one with a `/` or starting with `.`, fails.
+A domain that isn't a file name, one with a `/` or starting with `.`, fails. An account
+key that can't be read is replaced by a new one, and so a new account.
 
-The flow makes the directory 0700 and each file 0600, and narrows a directory
-rustls-acme left with wider modes, touching only files named `cached_*`. It writes each
-file with `write_file_atomic`, which can leave a `.tmp` file after a crash.
+The flow makes the directory, and those above it that are missing, sets its mode to 0700
+and each file's to 0600, and narrows a directory rustls-acme left with wider modes,
+touching only files named `cached_*`. It writes each file with `write_file_atomic`, which
+can leave a `.tmp` file after a crash.
 
 `acme::cached(settings)` returns the cached certificate and its renewal time without a
 request, or empty when there is none or it can't be read: for a program to serve at
@@ -136,8 +144,9 @@ acme::run() {
 loop {
     if time() as i64 >= renew_at {
         let failed = acme::run() {
-            var io = acme::socket(10000);
+            var io = acme::socket(30000);
             defer acme::free(io);                            // on a failure too
+            acme::limit(io, 180000);
             let pem, at = acme::certificate(io, challenges, s);
             serve(acme::chain_of(pem), acme::key_of(pem));   // new connections take it
             renew_at = at;
@@ -154,101 +163,93 @@ third of it, 30 days of a 90-day certificate, for retries.
 
 ## A goose-http server: acme.serve
 
-The module `acme.serve` is that loop for a goose-http server, on a lane of its own,
-with each worker's TLS choosing its context at the ClientHello
-([decisions](decisions.md#serving-acmeserve)):
+The module `acme.serve` is that loop for a goose-http server, on a lane, a thread of its
+own ([decisions](decisions.md#serving-acmeserve)). The program makes a `tls::Table`, the
+lane sets each name's certificate in it, and each worker chooses from it at the
+ClientHello:
 
 ```goose
-thread_fn worker(cfg: http::Config, service: acme::Service) {
-    var server = acme::tls_server(service);
-    http::exit_on_error(http::serve_epoll(cfg, fresh, server) { ev, st, out => ... });
-    acme::release(server);
+struct Names { table: tls::Table }
+fn http::tls_hello(n: Names&, conn: tls::Conn) -> bool { tls::choose(n.table, conn) }
+
+thread_fn worker(cfg: http::Config, base: tls::Context, table: tls::Table) {
+    var server = http::tls_server(base, Names { table: table });
+    let e = http::serve_epoll(cfg, fresh, server) { ev, st, out => ... };
+    http::release(server);
+    http::report(e);
 }
 
-var plan = acme::Plan { workers: 4, .. };
-plan.directory.append(acme::LETS_ENCRYPT);
-plan.cache.append("/var/lib/app/acme");
-var certificates: u8[>..] = [];
-acme::plan_certificate(certificates, ["example.com"]);
-acme::plan_certificate(certificates, ["www.example.com"]);
-let service, err = acme::serve(plan, certificates);
-var cfg = http::Config { port: 443, tls: true, workers: 4, .. };
-http::run(cfg, service, worker);
+thread_fn plain(cfg: http::Config, service: acme::Service) {       // port 80
+    let e = http::serve_epoll(cfg, false) { ev, st, out =>
+        if ev.kind == http::REQUEST && !acme::answer(service, ev.req, out) { ... }
+    };
+    http::report(e);
+}
+
+let base, no_base = acme::placeholder();
+let table = tls::table();
+let service, why = acme::serve(acme::Plan { cache: "/var/lib/app/acme", .. },
+                               ["example.com", "www.example.com"], table);
+let port80 = thread_spawn(plain, http::Config { port: 80, workers: 1, .. }, service);
+http::run(http::Config { port: 443, tls: true, workers: 4, .. }, base, table, worker);
+thread_wait(port80);
+if acme::stop(service, 5000) { tls::free(table); tls::free(base); }
 ```
 
 | Call | Does |
 |---|---|
-| `Plan { directory, contacts, cache, autocert, eab_kid, eab_key, ca, protocols, workers, disable_http_challenge, disable_tlsalpn_challenge }` | `Settings` as flat text, for the lane's thread: contacts one a line; `ca`, PEM, trusted for the directory in place of OpenSSL's store; `protocols`, ALPN names separated by commas, `h2,http/1.1` when empty; `workers`, how many threads join the lane, which must be set; the two flags as in `Settings` |
-| `plan_certificate(certificates, names)` | Adds to the text a line for one certificate for `names`, lowercased and separated by spaces |
-| `serve(p, certificates) -> Service, error` | Makes the context every connection is accepted from, `Service.base`, and starts the lane; `error` is empty, or why it can't |
-| `tls_server(service)` | In a worker, before its loop: joins the lane, and gives an `http::TlsServerOf<acme::Chooser>` that serves the lane's certificates alone |
-| `release(server)` | Leaves the lane and frees the server, once the loop has returned |
-| `join(service, with_tls)` | In a worker, before its loop, in place of `tls_server`: joins the lane, with TLS for one that calls `choose`, or without it for one that only calls `answer` |
-| `choose(conn) -> bool` | In the program's own `http::tls_hello`: moves `conn` to the lane's context for its SNI name, and returns false, leaving it where it is, when there's none |
-| `answer(req, out) -> bool` | In a joined worker's handler at `REQUEST`, before its own routes: answers a request for an open HTTP-01 challenge, and returns false, writing nothing, for any other |
-| `leave()` | Leaves the lane, and frees what it sent, once the loop has returned |
-| `stop(service)` | Stops the lane once the workers have returned |
-| `placeholder() -> tls::Context, error` | What `serve` makes `Service.base` with, for a program that runs without the lane when all its certificates are its own |
+| `Plan { directory, cache, ca, protocols }` | The CA's directory URL, Let's Encrypt's unless set; the cache's directory, which must be set; `ca`, PEM, trusted for the directory in place of OpenSSL's store; and the ALPN names each certificate's context offers, `h2` and `http/1.1` when empty, to which a server with HTTP/3 adds `h3` |
+| `serve(p, names, table) -> Service, error` | Sets each name's cached certificate in `table`, then starts the lane. `error` is empty, or why it can't: names that `names_error` refuses, a cache directory that can't be written, or a bad directory URL, `ca`, or protocol. A CA that can't be reached is no reason |
+| `names_error(names) -> error` | Why `serve` doesn't take `names`, or empty: each is a DNS name in lower case without a final dot, no wildcard and no address, and there once |
+| `answer(service, req, out) -> bool` | In the handler of port 80, on any thread: answers a request for the open HTTP-01 challenge, and returns false, writing nothing, for any other |
+| `stop(service, ms) -> bool` | Asks the lane to stop, and waits up to `ms` milliseconds. True once it has ended and what it used is freed; false while it's still busy |
+| `placeholder() -> tls::Context, error` | The context to accept connections from, over TCP and QUIC, for a chooser to move each to its name's |
 
-The lane serves each cached certificate that hasn't expired at once, then orders each
-one that is due, its renewal time past or none cached, and sleeps until the next. It
-orders nothing until `plan.workers` workers have joined, since the CA's check may reach
-any of them, and says so on stderr when that takes 10 seconds. It logs each certificate
-it serves, a new account, and each failure, to stderr, and tries a failed order again
-after a minute, or after `acme::retry_after` if that is longer, doubling to an hour. For
-each order it mails every worker with TLS the challenge's context while the CA checks it,
-and then the certificate's; a worker that joins later gets every certificate held, and
-one whose mailbox was full gets them all again once it has room. A connection moves
-to the context for its SNI name, lowercased and without a final dot: a challenge while
-one lasts for a client that offers `acme-tls/1`, the certificate otherwise. One whose
-name has neither stays on the placeholder context, which offers only `acme-tls/1`, so a
-client that asks for h2 or HTTP/1.1 is refused. One that sends no ALPN completes its
-handshake with the placeholder, which is self-signed.
+`serve` can run before port 443 or 80 listens, but the lane starts to order at once, and a
+CA that finds no listener costs the name one of its few failed validations. So a program
+listens first, or soon after.
 
-For HTTP-01, the lane mails each worker a challenge's key authorization as it starts and
-its token as it ends, and logs how many workers miss either, their mailboxes full. A
-handler gives each request to `acme::answer` first, which takes the lane's mail: a `GET`
-or `HEAD` of `/.well-known/acme-challenge/<token>`, for a token whose challenge is open,
-gets 200 with the key authorization as `application/octet-stream`. Every other request is
-the program's, one for an unknown token included. A worker holds 4 open challenges, and
-drops the oldest for a fifth. A server that doesn't call `acme::answer` sets
-`plan.disable_http_challenge`.
+### What the lane does
 
-Port 80 can be a listener of the workers', beside their TLS port, or a thread's of its
-own, which joins without TLS and counts in `plan.workers`:
+It keeps one certificate a name, in rustls-acme's layout without contacts, and takes one
+name at a time. It orders each one that is due, with none cached or its renewal time past,
+and sleeps until the next, an hour at most. Of several that are due, the one that failed
+the fewest times in a row goes first, so a name that keeps failing doesn't hold the others
+back. One name's try takes at most 180 seconds, both challenge types included, and a
+request 30.
 
-```goose
-thread_fn plain(cfg: http::Config, service: acme::Service) {
-    acme::join(service, false);
-    let e = http::serve_epoll(cfg, false) { ev, st, out =>
-        if ev.kind == http::REQUEST && !acme::answer(ev.req, out) { ... }
-    };
-    acme::leave();
-    http::report(e);
-}
-```
+A cached certificate that can't be read, has expired, doesn't match its key, or is for
+another name isn't used, and a new one is ordered. A failed renewal leaves the certificate
+in use. After a failure the lane tries again after a minute, or after
+`acme::retry_after` if that is longer, doubling to an hour. It doesn't remember failures
+over a restart. When the CA's certificate can't be used, it waits a day. One that can't be
+written to the cache is used all the same.
 
-### Certificates of the program's own beside the lane's
+It logs to stderr each certificate it sets, each failure with its name, reason, and wait,
+and a new account with the URL of the terms of service that it agrees to. What the CA
+wrote is logged as printable ASCII, up to 1,000 bytes.
 
-A program with contexts of its own gives `http::tls_server` a chooser of its own, which
-also decides what a name that's neither's gets:
+### Challenges
 
-```goose
-struct Beside { own: tls::Context }
+An order tries HTTP-01 first, then TLS-ALPN-01
+([above](#which-challenge-an-order-uses)). Each challenge is served before the CA is
+told of it, and until the CA has checked it:
 
-fn http::tls_hello(c: Beside&, conn: tls::Conn) {
-    if tls::server_name(conn) == "own.example.com" { tls::use_context(conn, c.own); }
-    else { acme::choose(conn); }
-}
+- For HTTP-01, `acme::answer` gives a `GET` or `HEAD` of
+  `/.well-known/acme-challenge/<token>` 200 with the key authorization, as
+  `application/octet-stream`, when the token is exactly the open challenge's. One is open
+  at a time. An unknown token is the program's request, like any other path.
+- For TLS-ALPN-01, the table has the challenge's context for its name, which
+  `tls::choose` gives a client that offers `acme-tls/1` and nobody else.
 
-thread_fn worker(cfg: http::Config, service: acme::Service, own: tls::Context) {
-    acme::join(service, true);
-    var server = http::tls_server(service.base, Beside { own: own });
-    let e = http::serve_epoll(cfg, fresh, server) { ev, st, out => ... };
-    acme::leave();
-    http::release(server);
-    http::report(e);
-}
-```
+A name with no certificate, or a hello without SNI, gets none from `tls::choose`, and the
+chooser refuses it with `unrecognized_name`. The placeholder offers only `acme-tls/1`, with
+a self-signed certificate for `placeholder.invalid`.
 
-`test/live/serve_beside.goose` is a whole program with both.
+### Stopping
+
+A stop ends the lane's wait, or its request to the CA within about 100 milliseconds, and
+no step of an order starts after it. Only the lookup of the CA's name can hold it up, for
+5 seconds at most. After a stop that returned false, the program frees neither the table
+nor what else the lane uses; it can call `stop` again, or return from `main`, which ends
+the lane wherever it is. It calls `stop` once no thread calls `answer`.

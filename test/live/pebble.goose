@@ -2,13 +2,14 @@
 // answers, then TLS-ALPN-01 in a new order, its challenges answered by
 // scripts/challenge.py from the files this program writes; then
 // the same certificate from the cache, and, once it is due, a new one with
-// the cached account. scripts/pebble.sh runs it, with Pebble's certificates
-// lasting 30 seconds, and passes the settings below in the environment.
+// the cached account, which is bound with EAB, as this Pebble requires.
+// scripts/pebble.sh runs it, with Pebble's certificates lasting 30 seconds, and
+// passes the settings below in the environment.
 import std;
 import os;
 import hash from "github.com/kaitk/goose-hash@v0.0.10";
-import tls from "github.com/kaitk/goose-tls@v0.0.11";
-import http from "github.com/kaitk/goose-http@v0.8.31";
+import tls from "github.com/kaitk/goose-tls@b55ecfd414ff4fc7a75abab62f3ddce43b6ab232";
+import http from "github.com/kaitk/goose-http@293c146499f9df81adb191d5565b6bf1ae523663";
 import acme from "../../";
 import acme.socket;
 import check from "../check/";
@@ -52,9 +53,12 @@ fn main() {
     let cache = setting("ACME_CACHE");
     var files = Files { .. };
     files.dir.append(setting("CHALLENGE_DIR"));
+    let kid = setting("EAB_KID");
+    let key = setting("EAB_KEY");
     let contacts = ["mailto:ops@acme.test"];
     let domains = ["acme.test", "www.acme.test"];
-    let s = acme::Settings { directory: directory, contacts: contacts, domains: domains, cache: cache };
+    let s = acme::Settings { directory: directory, contacts: contacts, domains: domains, cache: cache,
+                             eab_kid: kid, eab_key: key };
 
     var first: u8[>..] = [];
     var renew_at = 0;

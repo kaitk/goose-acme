@@ -1,11 +1,12 @@
 // The flow's failures against the fake CA: nonces refused as bad and retried,
 // a challenge the CA finds invalid, an order the CA refuses, a rate limit, an
-// order that turns ready late, a CA that can't be reached, members longer than the flow keeps, no domains, and a cached
-// certificate that can't be read.
+// order that turns ready late, a CA that can't be reached, members longer than
+// the flow keeps, no domains, a cached certificate and an account key that
+// can't be read, and an authorization for a name nobody asked for.
 import std;
 import os;
 import hash from "github.com/kaitk/goose-hash@v0.0.10";
-import tls from "github.com/kaitk/goose-tls@v0.0.11";
+import tls from "github.com/kaitk/goose-tls@b55ecfd414ff4fc7a75abab62f3ddce43b6ab232";
 import acme from "../../";
 import check from "../check/";
 import fake from "../fake/";
@@ -99,5 +100,18 @@ fn main() {
             check::that("and cached", pem.len > 0);
         };
         check::eq("errors", failed2.len, 0);
+        delete_file(path);
+        write_file(acme::cache_path(dir, "account", [], fake::DIRECTORY), "not a key");
+        acme::account_made = false;
+        attempt("an account key that can't be read, replaced", ca, site, cached);
+        check::that("a new account", acme::account_made && ca.accounts == 2);
+        check::text("its terms", acme::terms, "https://ca.test/terms");
+    }
+    {
+        var site = fake::Site { .. };
+        var ca = fake::ca(site);
+        ca.stray = true;
+        attempt("an authorization for another name", ca, site, s);
+        check::eq("challenges served", site.started, 0);
     }
 }

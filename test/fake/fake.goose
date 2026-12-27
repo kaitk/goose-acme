@@ -10,7 +10,7 @@ import std;
 import base64;
 import json;
 import hash from "github.com/kaitk/goose-hash@v0.0.10";
-import tls from "github.com/kaitk/goose-tls@v0.0.11";
+import tls from "github.com/kaitk/goose-tls@b55ecfd414ff4fc7a75abab62f3ddce43b6ab232";
 import acme from "../../";
 
 let BASE = "https://ca.test";
@@ -46,6 +46,8 @@ struct Ca {
     long:      u8[..32],
     token:     u8[..512],
     token_set: bool = false,
+    // Authorizations are for a name the order doesn't have.
+    stray: bool = false,
     // The account: its JWK, and how many accounts were made.
     jwk:      u8[..256],
     accounts: i64 = 0,
@@ -160,7 +162,7 @@ fn answer(c: Ca&, method: const u8[:], url: const u8[:], body: const u8[:], r: a
     print("  ", method, " ", path);
     if method == "GET" && path == "/dir" {
         reply(c, r, 200, str("{\"newNonce\":\"", BASE, "/nonce\",\"newAccount\":\"", BASE,
-                             "/account\",\"newOrder\":\"", BASE, "/order\",\"meta\":{}}"));
+                             "/account\",\"newOrder\":\"", BASE, "/order\",\"meta\":{\"termsOfService\":\"", BASE, "/terms\"}}"));
         return;
     }
     if method == "HEAD" && path == "/nonce" {
@@ -403,7 +405,8 @@ fn authz_body(c: Ca&, name: const u8[:]) -> u8[>..] {
         ",\"error\":{\"type\":\"urn:ietf:params:acme:error:incorrectResponse\",\"detail\":\"the test's answer\"}"
     } else { "" };
     var out: u8[>..] = [];
-    format(out, "{\"identifier\":{\"type\":\"dns\",\"value\":\"", name, "\"},\"status\":\"", status, "\",\"challenges\":[");
+    format(out, "{\"identifier\":{\"type\":\"dns\",\"value\":\"", if c.stray { "elsewhere.test" } else { name }, "\"},\"status\":\"", status,
+           "\",\"challenges\":[");
     if c.offer_type != "tls-alpn-01" {
         format(out, "{\"type\":\"http-01\",\"url\":\"", BASE, "/http/", name, "\",\"token\":");
         json::format_string(out, http_token(c, name));

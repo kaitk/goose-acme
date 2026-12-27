@@ -1,0 +1,15 @@
+errors making a directory and those above it: 0
+placeholder: 
+serve: 
+as it returns:
+  good.test: its certificate true, ALPN h2
+  fine.test: its certificate true, ALPN h2
+  mismatched.test: refused
+  other.test: refused
+  expired.test: refused
+  none.test: refused
+  127.0.0.1: refused
+the directory's mode: 448
+a certificate's: 384
+stopped: ok
+  good.test: its certificate true, ALPN h2
