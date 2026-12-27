@@ -23,6 +23,8 @@ a dripping response: recv ETIMEDOUT
   in time: ok
 silent, the limit on all: the time limit for the whole order passed
   in time: ok
+silent, that limit alone: the time limit for the whole order passed
+  in time: ok
 no time left: the time limit for the whole order passed
   in time: ok
 an endless response: a malformed HTTP response
@@ -30,6 +32,8 @@ an endless response: a malformed HTTP response
 a large one: a malformed HTTP response
   in time: ok
 a busy CA: 503, Retry-After 7
+  in time: ok
+  with no limit on a request: 503, Retry-After 7
   in time: ok
 one nobody trusts: TLS
   in time: ok

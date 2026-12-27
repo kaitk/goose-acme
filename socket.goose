@@ -32,11 +32,12 @@ import .lane;
 let MAX_RESPONSE = 1 << 20;
 let SLICE = 100;
 let LOOKUP = 5000;
+let NO_LIMIT = 0x7fffffffffffffff;
 
 // The session, whose connection to the CA the requests share and whose only
 // limit is its deadline (sliced), how many milliseconds each request may take
-// in all, the time by which all must be done (limit), or -1, and the lane whose
-// stop ends them, or none.
+// in all, NO_LIMIT for one given as negative, the time by which all must be
+// done (limit), or -1, and the lane whose stop ends them, or none.
 struct Socket { session: http::Session, ms: i64, until: i64 = -1, lane: Lane = Lane { .. } }
 
 // An io whose TLS trusts OpenSSL's store of certificate authorities, as a
@@ -45,7 +46,7 @@ struct Socket { session: http::Session, ms: i64, until: i64 = -1, lane: Lane = L
 fn socket(ms) -> Socket {
     let session = http::session(-1);
     guard tls::ok(session.ctx) else { fail(str("a TLS client context: ", tls::error_text())); }
-    return Socket { session: session, ms: ms };
+    return Socket { session: session, ms: if ms < 0 { NO_LIMIT } else { ms } };
 }
 
 // An io whose TLS trusts only the certificates in ca, PEM text: for a test
@@ -53,7 +54,7 @@ fn socket(ms) -> Socket {
 fn socket(ca: const u8[:], ms) -> Socket {
     let session, ok = http::session_trusting(ca, -1);
     guard ok else { fail(str("a TLS client context: ", tls::error_text())); }
-    return Socket { session: session, ms: ms };
+    return Socket { session: session, ms: if ms < 0 { NO_LIMIT } else { ms } };
 }
 
 // Gives every request and wait from now on ms milliseconds in all, past which
@@ -185,7 +186,7 @@ fn connect(t: Socket&, a: http::Address, port: i64, until: i64) -> http::Socket,
     var s, e = http::connect_start(a, port);
     guard e.code == 0 else { return s, e; }
     e = sliced(t, until) {
-        let ready = http::ready_by(s, http::WRITABLE, http::deadline(SLICE));
+        let ready = http::ready_by(s, http::WRITABLE, t.session.deadline);
         if ready > 0 { http::connected(s) } else { http::Error { call: "connect", code: if ready == 0 { http::ETIMEDOUT } else { -ready } } }
     };
     if e.code != 0 { http::hangup(s); }
@@ -198,7 +199,7 @@ fn connect(t: Socket&, a: http::Address, port: i64, until: i64) -> http::Socket,
 fn sliced<F>(t: Socket&, until: i64) -> http::Error {
     var e = http::Error { call: "recv", code: http::ETIMEDOUT };
     while e.code == http::ETIMEDOUT && http::deadline(0) < until && !stopped(t) {
-        t.session.deadline = http::deadline(SLICE);
+        t.session.deadline = min(until, http::deadline(SLICE));
         e = F();
     }
     return e;

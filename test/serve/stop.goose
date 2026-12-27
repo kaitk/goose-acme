@@ -161,10 +161,12 @@ fn main() {
     asks("a dripping handshake", hello, crt, 500, 60000, 450, 3000);
     asks("a dripping response", head, crt, 500, 60000, 450, 3000);
     asks("silent, the limit on all", silent, crt, 60000, 500, 450, 3000);
+    asks("silent, that limit alone", silent, crt, -1, 500, 450, 3000);
     asks("no time left", busy, crt, 60000, 0, 0, 1000);
     asks("an endless response", endless, crt, 60000, 60000, 0, 30000);
     asks("a large one", large, crt, 60000, 60000, 0, 3000);
     asks("a busy CA", busy, crt, 60000, 60000, 0, 3000);
+    asks("  with no limit on a request", busy, crt, -1, 60000, 0, 3000);
     asks("one nobody trusts", busy, embed_file("../data/utc.pem"), 60000, 60000, 0, 3000);
 
     let began = http::net_clock_ms();
