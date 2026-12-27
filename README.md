@@ -48,7 +48,7 @@ import std;
 import hash from "github.com/kaitk/goose-hash@v0.0.10";
 import tls from "github.com/kaitk/goose-tls@v0.0.11";
 import http from "github.com/kaitk/goose-http@v0.8.31";
-import acme from "github.com/kaitk/goose-acme@v0.0.6";
+import acme from "github.com/kaitk/goose-acme@v0.0.7";
 import acme.socket;
 
 // What the program serves while the CA checks it.
@@ -86,13 +86,13 @@ fn main() {
 goose build server.goose
 ```
 
-The tag `v0.0.6` has everything marked 🟢 in the table above, and reaches Let's Encrypt's
+The tag `v0.0.7` has everything marked 🟢 in the table above, and reaches Let's Encrypt's
 directory by name. `test/live/pebble.goose` is a whole program against Pebble,
 `test/live/serve.goose` a goose-http server on `acme.serve`, and
 `test/live/serve_beside.goose` one with a certificate of its own beside the lane's
 ([architecture](docs/architecture.md#a-goose-http-server-acmeserve)).
 
-After `v0.0.6`, on `acme.serve`: `serve` takes the certificates as text of their own,
+Changed since `v0.0.6`, on `acme.serve`: `serve` takes the certificates as text of their own,
 `plan_certificate` adds to that text, `answer` takes no server and leaves a token it
 doesn't know to the program, and an order tries HTTP-01 first, so a server that doesn't
 call `answer` on port 80 sets `Plan.disable_http_challenge`.
