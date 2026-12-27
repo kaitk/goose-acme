@@ -32,9 +32,6 @@ a challenge found invalid:
   wait 1
   POST /authz/example.test
   stop example.test
-  GET /dir
-  HEAD /nonce
-  POST /account
   POST /order
   POST /authz/example.test
   serve example.test at /.well-known/acme-challenge/h_example_test
@@ -52,6 +49,31 @@ an order refused:
   POST /order
 error: newOrder: HTTP 403: urn:ietf:params:acme:error:rejectedIdentifier the test refuses it
 challenges still served: 0
+a rate limit:
+  GET /dir
+  HEAD /nonce
+  POST /account
+  POST /order
+error: newOrder: HTTP 429: urn:ietf:params:acme:error:rateLimited too many
+challenges still served: 0
+its Retry-After: 7200
+an order pending for a while after its authorizations are valid:
+  GET /dir
+  HEAD /nonce
+  POST /account
+  POST /order
+  POST /authz/example.test
+  POST /order/1
+  wait 2
+  POST /order/1
+  wait 2
+  POST /order/1
+  POST /finalize/1
+  POST /order/1
+  POST /cert/1
+a certificate: ok
+challenges still served: 0
+no Retry-After: 0
 no CA there:
 error: fake: no such host in https://elsewhere.test/dir
 challenges still served: 0

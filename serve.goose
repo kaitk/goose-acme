@@ -60,9 +60,9 @@ let ACME_TLS = "acme-tls/1";
 // protocols the ALPN names each certificate's context offers, separated by
 // commas, "h2,http/1.1" when empty; the two disable_ flags as in
 // acme::Settings: a server without a plain port 80 that calls acme::answer
-// sets disable_http_challenge. The lane
-// waits for workers to join, or 5 seconds, before its first order, so that
-// each can answer its challenges.
+// sets disable_http_challenge. workers is how many call tls_server, which must
+// be set: the lane orders nothing until all have, since the CA's check may
+// reach any of them.
 struct Plan {
     directory:                 u8[..1024],
     contacts:                  u8[..1024],
@@ -110,6 +110,7 @@ fn serve(p: Plan) -> Service, u8[>..] {
         };
     };
     guard names > 0 else { return Service { .. }, str("no certificates in the plan"); }
+    guard p.workers > 0 else { return Service { .. }, str("the plan doesn't say how many workers there are"); }
     guard names <= MOST_NAMES && !long else { return Service { .. }, str("a plan names at most ", MOST_NAMES, " names of up to 253 bytes"); }
     var cert: u8[>..]            = [];
     var key:  u8[>..]            = [];
@@ -339,10 +340,15 @@ thread_fn renewer(box: http::Box, p: Plan) {
     each_split(p.certificates, '\n') { line => if line.len > 0 { var h = Held { .. }; h.names.append(line); held.push(h); } };
     let now0 = time() as i64;
     for &h in held { load(p, h, now0); }
-    let start = time() as i64;
-    while seats.list.len < p.workers && (time() as i64) - start < 5 && !http::mail_stopped(box) {
+    let late = time() as i64 + 10;
+    var told = false;
+    while seats.list.len < p.workers && !http::mail_stopped(box) {
         http::mail_wait(box, 100);
         joins(box, seats, held);
+        if !told && seats.list.len < p.workers && time() as i64 >= late {
+            write_stderr(str("ACME: ", seats.list.len, " of ", p.workers, " workers have started; no order until all have\n"));
+            told = true;
+        }
     }
     while !http::mail_stopped(box) {
         joins(box, seats, held);
@@ -436,15 +442,12 @@ fn obtain(p: const Plan&, h: Held&, seats: Seats&) {
     var renew_at = 0;
     let failed = run() {
         var io = if p.ca.len > 0 { socket(p.ca, 10000) } else { socket(10000) };
-        let errors = run() {
-            let pem, renew = certificate(io, seats, s);
-            let from, to, ok = validity(chain_of(pem));
-            install(p, h, pem);
-            not_after = to;
-            renew_at = renew;
-        };
-        free(io);
-        for e in errors { fail(e.message); }
+        defer free(io);
+        let pem, renew = certificate(io, seats, s);
+        let from, to, ok = validity(chain_of(pem));
+        install(p, h, pem);
+        not_after = to;
+        renew_at = renew;
     };
     let now = time() as i64;
     if failed.len == 0 {
@@ -455,9 +458,17 @@ fn obtain(p: const Plan&, h: Held&, seats: Seats&) {
         return;
     }
     h.failures++;
-    let wait = min(60 << min(h.failures - 1, 6), 3600);
+    let wait = retry_wait(h.failures, retry_after);
     h.next = now + wait;
     for e in failed { write_stderr(str("ACME: ", h.names, ": ", e.message, "; trying again in ", wait, " s\n")); }
+}
+
+// The seconds to wait after this many failures in a row: a minute, or least,
+// what acme::retry_after asks for, doubling to an hour; more only when least
+// does, up to a day.
+fn retry_wait(failures: i64, least: i64) -> i64 {
+    let first = min(max(least, 60), 86400);
+    return max(min(first << min(failures - 1, 6), 3600), first);
 }
 
 // Makes h's context from pem, in place of the one it had.

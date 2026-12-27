@@ -2,9 +2,10 @@
 
 ACME for [Goose](https://github.com/aardappel/goose): a server gets and renews its own
 certificates from Let's Encrypt, or any ACME CA, through TLS-ALPN-01 on the port it
-already serves, or HTTP-01 on port 80 where that can't pass, as behind Cloudflare, so one binary can face the internet without Caddy or nginx. The package
-does no network I/O: the program's values carry each HTTPS request and serve each
-challenge, and the module `acme.socket` carries them with
+already serves, or HTTP-01 on port 80 where that can't pass, as behind Cloudflare, so one
+binary can face the internet without Caddy or nginx. The package does no network I/O: the
+program's values carry each HTTPS request and serve each challenge, and the module
+`acme.socket` carries them with
 [goose-http](https://github.com/kaitk/goose-http)'s HTTP client. Keys, signatures,
 and certificates are [goose-tls](https://github.com/kaitk/goose-tls)'s; SHA-256 is
 [goose-hash](https://github.com/kaitk/goose-hash)'s.
@@ -47,7 +48,7 @@ import std;
 import hash from "github.com/kaitk/goose-hash@v0.0.10";
 import tls from "github.com/kaitk/goose-tls@v0.0.11";
 import http from "github.com/kaitk/goose-http@v0.8.31";
-import acme from "github.com/kaitk/goose-acme@v0.0.5";
+import acme from "github.com/kaitk/goose-acme@v0.0.6";
 import acme.socket;
 
 // What the program serves while the CA checks it.
@@ -72,8 +73,8 @@ fn main() {
     var challenges = Challenges { .. };
     let failed = acme::run() {
         var io = acme::socket(10000);                  // each wait at most 10 s
+        defer acme::free(io);
         let pem, renew_at = acme::certificate(io, challenges, s);
-        acme::free(io);
         let ctx, ok = tls::server(acme::chain_of(pem), acme::key_of(pem), ["http/1.1"]);
         // serve with ctx until renew_at, then call again
     };
@@ -85,13 +86,16 @@ fn main() {
 goose build server.goose
 ```
 
-The tag `v0.0.5` has everything marked 🟢 in the table above but HTTP-01 and the fallback, and reaches Let's
-Encrypt's directory by name. `test/live/pebble.goose` is a whole program against Pebble,
+The tag `v0.0.6` has everything marked 🟢 in the table above, and reaches Let's Encrypt's
+directory by name. `test/live/pebble.goose` is a whole program against Pebble,
 `test/live/serve.goose` a goose-http server on `acme.serve`, and
 `test/live/serve_fallback.goose` one that falls back to HTTP-01
-([architecture](docs/architecture.md#a-goose-http-server-acmeserve)). HTTP-01, the
-fallback, and `acme::Challenge` aren't in a tag yet: `v0.0.5` calls
-`challenge_start(challenges, name, certificate, key)` and `challenge_end(challenges, name)`.
+([architecture](docs/architecture.md#a-goose-http-server-acmeserve)).
+
+A program moving from `v0.0.5` changes its hooks, which now take an `acme::Challenge`:
+`challenge_start(challenges, c)` and `challenge_end(challenges, c)`. One on `acme.serve`
+sets `Plan.workers`, and either gives its requests to `acme::answer` first or sets
+`Plan.disable_http_challenge`.
 
 ## API
 
@@ -104,6 +108,7 @@ All in namespace `acme`; each call's contract is in
 | `Challenge` | What a program serves for the CA: `TlsAlpn01 { name, certificate, key }` or `Http01 { name, token, key_authorization }` |
 | `LETS_ENCRYPT`, `LETS_ENCRYPT_STAGING` | Let's Encrypt's directory URLs |
 | `certificate(io, challenges, s) -> pem, renew_at` | The cached certificate while it's before its renewal time, or a new one; `renew_at` in seconds since the epoch |
+| `retry_after` | After `certificate` failed, the fewest seconds to wait before calling it again, on this thread |
 | `cached(s) -> pem, renew_at` | The cached certificate, with no request; empty when there's none |
 | `key_of(pem)`, `chain_of(pem)` | The key's PEM, and the chain's, for `tls::server` |
 | `validity(pem) -> not_before, not_after, ok` | The first certificate's dates |

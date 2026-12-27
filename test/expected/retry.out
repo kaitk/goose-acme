@@ -1,0 +1,5 @@
+a CA that can't be reached: 60 120 240 480 960 1920 3600 3600 3600
+a challenge refused: 360 720 1440 2880 3600 3600 3600 3600 3600
+a Retry-After of two hours: 7200 7200 7200 7200 7200 7200 7200 7200 7200
+a Retry-After of ten days: 86400 86400 86400 86400 86400 86400 86400 86400 86400
+no workers: the plan doesn't say how many workers there are

@@ -64,7 +64,12 @@ authorizations: the one the last certificate was issued through on this thread
 (`acme::preferred_challenge`), at first TLS-ALPN-01. When the CA finds that challenge
 invalid, or offers none of that type, `certificate` makes one new order through the
 other. Any other failure, such as a CA that can't be reached or refuses the order, ends
-the call, since the other type wouldn't help. When both fail, the error gives both reasons.
+the call, since the other type wouldn't help. Both orders use one account. When both fail,
+the error gives both reasons.
+
+After a failure, `acme::retry_after` is the fewest seconds to wait before the next call,
+on this thread: the CA's `Retry-After` when it answered 429 or 503, at least 6 minutes
+when a challenge was refused, and 0 otherwise.
 
 A type the program can't answer costs a failed attempt when it's tried, and Let's Encrypt
 limits those for each name, so a program that can answer only one turns the other off
@@ -133,12 +138,13 @@ loop {
     if time() as i64 >= renew_at {
         let failed = acme::run() {
             var io = acme::socket(10000);
+            defer acme::free(io);                            // on a failure too
             let pem, at = acme::certificate(io, challenges, s);
-            acme::free(io);
             serve(acme::chain_of(pem), acme::key_of(pem));   // new connections take it
             renew_at = at;
         };
-        if failed.len > 0 { renew_at = time() as i64 + 3600; }   // keep serving; try again
+        // Keep serving, and try again.
+        if failed.len > 0 { renew_at = time() as i64 + max(3600, acme::retry_after); }
     }
     sleep_ms(60000);
 }
@@ -172,7 +178,7 @@ http::run(cfg, service, worker);
 
 | Call | Does |
 |---|---|
-| `Plan { directory, contacts, certificates, cache, autocert, eab_kid, eab_key, ca, protocols, workers, disable_http_challenge, disable_tlsalpn_challenge }` | `Settings` as flat text, for the lane's thread: contacts one a line; `certificates` one a line, its names separated by spaces; `ca`, PEM, trusted for the directory in place of OpenSSL's store; `protocols`, ALPN names separated by commas, `h2,http/1.1` when empty; `workers`, how many to wait for; the two flags as in `Settings` |
+| `Plan { directory, contacts, certificates, cache, autocert, eab_kid, eab_key, ca, protocols, workers, disable_http_challenge, disable_tlsalpn_challenge }` | `Settings` as flat text, for the lane's thread: contacts one a line; `certificates` one a line, its names separated by spaces; `ca`, PEM, trusted for the directory in place of OpenSSL's store; `protocols`, ALPN names separated by commas, `h2,http/1.1` when empty; `workers`, how many call `tls_server`, which must be set; the two flags as in `Settings` |
 | `plan_certificate(p, names)` | Adds a line for one certificate for `names`, lowercased |
 | `serve(p) -> Service, error` | Makes the context every connection is accepted from, and starts the lane; `error` is empty, or why it can't |
 | `tls_server(service)` | In a worker, before its loop: an `http::TlsServerOf<acme::Chooser>` whose chooser joins the lane |
@@ -182,13 +188,16 @@ http::run(cfg, service, worker);
 
 The lane serves each cached certificate that hasn't expired at once, then orders each
 one that is due, its renewal time past or none cached, and sleeps until the next. It
-logs each certificate it serves, and each failure, to stderr. For each order it mails
-every worker the challenge's context while the CA checks it, and then the
-certificate's; a worker that joins later gets every certificate held. A connection
-moves to the context for its SNI name, lowercased and without a final dot: a challenge
-while one lasts for a client that offers `acme-tls/1`, the certificate otherwise. One
-whose name has neither stays on the placeholder context, which offers only
-`acme-tls/1`, so a client that asks for h2 or HTTP/1.1 is refused.
+orders nothing until `plan.workers` workers have joined, since the CA's check may reach
+any of them, and says so on stderr when that takes 10 seconds. It logs each certificate
+it serves, and each failure, to stderr, and tries a failed order again after a minute,
+or after `acme::retry_after` if that is longer, doubling to an hour. For each order it
+mails every worker the challenge's context while the CA checks it, and then the
+certificate's; a worker that joins later gets every certificate held. A connection moves
+to the context for its SNI name, lowercased and without a final dot: a challenge while
+one lasts for a client that offers `acme-tls/1`, the certificate otherwise. One whose
+name has neither stays on the placeholder context, which offers only `acme-tls/1`, so a
+client that asks for h2 or HTTP/1.1 is refused.
 
 For HTTP-01, the lane mails each worker a challenge's key authorization as it starts and
 its token as it ends, and logs how many workers miss either, their mailboxes full. The

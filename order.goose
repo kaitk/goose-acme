@@ -37,6 +37,16 @@ let HTTP_01 = 1;
 // keeps its own, and a restart begins again with TLS-ALPN-01.
 var preferred_challenge = TLS_ALPN_01;
 
+// After certificate failed, the fewest seconds to wait before calling it again,
+// on this thread: what the CA's Retry-After asked for with a 429 or 503, and at
+// least REFUSED_WAIT when a challenge was refused; 0 otherwise.
+var retry_after = 0;
+
+// Let's Encrypt allows 5 failed validations of a name, and one more every 12
+// minutes. A call that fails both types costs two, so calls 6, 12, 24, 48, and
+// then 60 minutes apart stay within it.
+let REFUSED_WAIT = 360;
+
 // What the program serves while the CA checks it: for TLS-ALPN-01 (RFC 8737)
 // a certificate and its key, as PEM, for a handshake that offers acme-tls/1
 // with name in SNI; for HTTP-01 (RFC 8555, section 8.3) the key
@@ -80,6 +90,7 @@ fn cached(s) -> u8[>..], i64 {
 // renew it. Leaves through acme::fail when the CA refuses or can't be reached;
 // the program keeps serving what it has, and calls again later.
 fn certificate<I, C>(io: I&, challenges: C&, s: Settings) -> u8[>..], i64 {
+    retry_after = 0;
     guard s.domains.len > 0 else { fail("no domains to get a certificate for"); }
     {
         let pem, renew = cached(s);
@@ -96,32 +107,37 @@ fn renew_time(from: i64, to: i64) -> i64 { to - (to - from) / 3 }
 
 // An order through the challenge type that last succeeded, and when the CA
 // finds that challenge invalid, or offers none of it, a new order through the
-// other, as Caddy does. A type s disables isn't tried.
+// other, as Caddy does. A type s disables isn't tried. Both use one account.
 fn ordered<I, C>(io: I&, challenges: C&, s: Settings) -> u8[>..] {
     var kinds: i64[..2] = [];
     for k in [preferred_challenge, 1 - preferred_challenge] {
         if !(k == HTTP_01 && s.disable_http_challenge) && !(k == TLS_ALPN_01 && s.disable_tlsalpn_challenge) { kinds.push(k); }
     }
     guard kinds.len > 0 else { fail("both challenge types are disabled"); }
+    var ses = Session { .. };
+    defer { if tls::ok(ses.key) { tls::free(ses.key); } }
+    open_session(io, ses, s);
     var pem: u8[>..] = [];
     var why: u8[>..] = [];
     for kind, i in kinds {
         var refused = false;
-        let errors = run() { let got = order(io, challenges, s, kind, refused); pem.append(got); };
+        let errors = run() { let got = order(io, challenges, ses, s, kind, refused); pem.append(got); };
         if errors.len == 0 {
             preferred_challenge = kind;
+            retry_after = 0;
             return pem;
         }
         if i > 0 { why.append("; then "); }
         for e in errors { why.append(e.message); }
         guard refused else { break; }
+        retry_after = max(retry_after, REFUSED_WAIT);
     }
     fail(why);
     return pem;
 }
 
-fn order<I, C>(io: I&, challenges: C&, s: Settings, kind: i64, refused: bool&) -> u8[>..] {
-    var ses = Session { .. };
+// Reads the directory, and finds or creates the account.
+fn open_session<I>(io: I&, ses: Session&, s: Settings) {
     var r = Response { .. };
     exchange(io, "GET", s.directory, "", r);
     expect(r, 200, 200, s.directory);
@@ -134,7 +150,10 @@ fn order<I, C>(io: I&, challenges: C&, s: Settings, kind: i64, refused: bool&) -
         fail(str(s.directory, " lacks newNonce, newAccount, or newOrder"));
     }
     account(io, ses, s, r);
+}
 
+fn order<I, C>(io: I&, challenges: C&, ses: Session&, s: Settings, kind: i64, refused: bool&) -> u8[>..] {
+    var r = Response { .. };
     var payload: u8[>..] = [];
     payload.append("{\"identifiers\":[");
     for d, i in s.domains {
@@ -166,7 +185,7 @@ fn order<I, C>(io: I&, challenges: C&, s: Settings, kind: i64, refused: bool&) -
         if url.len > 0 { authorize(io, challenges, ses, url, r, kind == HTTP_01, refused); }
     };
 
-    let status = poll(io, ses, order_url, "processing", r);
+    let status = poll(io, ses, order_url, "pending", r);
     guard status == "ready" else { fail(str("the order is ", status, problem_of(r.body))); }
     var key_pem: u8[>..] = [];
     var csr:     u8[>..] = [];
@@ -190,7 +209,6 @@ fn order<I, C>(io: I&, challenges: C&, s: Settings, kind: i64, refused: bool&) -
     guard certificate_url.len > 0 else { fail("the valid order has no certificate URL"); }
     post(io, ses, certificate_url, "", r);
     expect(r, 200, 200, "the certificate");
-    tls::free(ses.key);
 
     return cert_file(s, key_pem, r.body);
 }
@@ -364,6 +382,7 @@ fn post<I>(io: I&, ses: Session&, url: const u8[:], payload: const u8[:], r: Res
 // Fails unless r's status is lo or hi, with the CA's problem document.
 fn expect(r, lo: i64, hi: i64, what: const u8[:]) {
     guard r.status != lo && r.status != hi else { return; }
+    if r.status == 429 || r.status == 503 { retry_after = r.retry_after; }
     fail(str(what, ": HTTP ", r.status, problem_of(r.body)));
 }
 

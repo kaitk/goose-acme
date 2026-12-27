@@ -106,8 +106,19 @@ one records the new decision here, saying which it replaces, and updates
   `acme-tls/1`, so a client asking for h2 or HTTP/1.1 is refused with
   `no_application_protocol`, as autocert refuses a name it has none for. The lane orders
   at once, rather than at a name's first hello as autocert does, so no visitor waits on
-  an order; it waits for the workers to join, or 5 seconds, so that each can answer a
-  challenge. A failed order is tried again after a minute, doubling to an hour.
+  an order. A failed order is tried again after a minute, doubling to an hour.
+- **No order before every worker has joined (2026-12-27).** The CA's check can reach any
+  worker, and one that joins while the lane waits on the CA would answer 404 or refuse the
+  handshake, which costs a failed validation. So the lane waits as long as it takes,
+  saying so after 10 seconds, and `serve` refuses a plan without `workers`. It waited 5
+  seconds before, and not at all without `workers`. The cost: a program that names more
+  workers than it starts gets no certificate.
+- **A refused challenge waits longer (2026-12-27).** Let's Encrypt allows 5 failed
+  validations of a name, and one more every 12 minutes, and an order that falls back can
+  cost two. So after a refusal the wait starts at 6 minutes, which stays within that. A
+  429's or 503's `Retry-After` is waited out, up to a day. The cost: after fixing its DNS
+  or firewall, an operator restarts the server or waits those minutes. Any other failure
+  still starts at a minute.
 - **The chooser is fixed-size (2026-11-03),** since `http::TlsServerOf` holds it before
   its resizable slots: up to 32 names, of up to 253 bytes.
 - **HTTP-01 answers ride the chooser's mail (2026-12-26).** The lane mails each worker's

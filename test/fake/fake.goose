@@ -39,9 +39,13 @@ struct Ca {
     answered:     u8[..16],
     authorized:   bool = false,
     refuse_order: bool = false,
-    long:         u8[..32],
-    token:        u8[..512],
-    token_set:    bool = false,
+    // Answer newOrder with 429 and this Retry-After; say "pending" for this
+    // many polls of an order whose names are all valid.
+    limited:   i64 = 0,
+    order_lag: i64 = 0,
+    long:      u8[..32],
+    token:     u8[..512],
+    token_set: bool = false,
     // The account: its JWK, and how many accounts were made.
     jwk:      u8[..256],
     accounts: i64 = 0,
@@ -225,6 +229,11 @@ fn answer(c: Ca&, method: const u8[:], url: const u8[:], body: const u8[:], r: a
 
     if path == "/order" {
         if c.refuse_order { problem(c, r, 403, "rejectedIdentifier", "the test refuses it"); return; }
+        if c.limited > 0 {
+            r.retry_after = c.limited;
+            problem(c, r, 429, "rateLimited", "too many");
+            return;
+        }
         var pdoc:     json::Node[>..] = [];
         var pdecoded: u8[>..]         = [];
         let pl, perr = json::parse(payload, pdoc, pdecoded);
@@ -286,6 +295,7 @@ fn answer(c: Ca&, method: const u8[:], url: const u8[:], body: const u8[:], r: a
     if path == "/order/1" {
         if c.finalized && c.processing > 0 { c.processing--; }
         reply(c, r, 200, order_body(c));
+        if !c.finalized && c.order_lag > 0 { c.order_lag--; }
         return;
     }
     if path == "/finalize/1" {
@@ -356,7 +366,7 @@ fn order_body(c: Ca&) -> u8[>..] {
         if it.len > 0 && !has(c.valid, it) { all_valid = false; }
         if it.len > 0 && has(c.invalid, it) { any_invalid = true; }
     };
-    let status = if any_invalid { "invalid" } else if !all_valid { "pending" }
+    let status = if any_invalid { "invalid" } else if !all_valid || c.order_lag > 0 { "pending" }
                  else if !c.finalized { "ready" } else if c.processing > 0 { "processing" } else { "valid" };
     var out: u8[>..] = [];
     format(out, "{\"status\":\"", status, "\",\"authorizations\":[");

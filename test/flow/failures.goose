@@ -1,6 +1,6 @@
 // The flow's failures against the fake CA: nonces refused as bad and retried,
-// a challenge the CA finds invalid, an order the CA refuses, a CA that can't
-// be reached, members longer than the flow keeps, no domains, and a cached
+// a challenge the CA finds invalid, an order the CA refuses, a rate limit, an
+// order that turns ready late, a CA that can't be reached, members longer than the flow keeps, no domains, and a cached
 // certificate that can't be read.
 import std;
 import os;
@@ -48,6 +48,18 @@ fn main() {
         var ca = fake::ca(site);
         ca.refuse_order = true;
         attempt("an order refused", ca, site, s);
+    }
+    {
+        var site = fake::Site { .. };
+        var ca = fake::ca(site);
+        ca.limited = 7200;
+        attempt("a rate limit", ca, site, s);
+        check::eq("its Retry-After", acme::retry_after, 7200);
+        ca.limited = 0;
+        ca.authorized = true;
+        ca.order_lag = 2;
+        attempt("an order pending for a while after its authorizations are valid", ca, site, s);
+        check::eq("no Retry-After", acme::retry_after, 0);
     }
     {
         var site = fake::Site { .. };

@@ -1,7 +1,8 @@
 // Both challenge types against the fake CA: the other one, in a new order,
 // when the CA finds the first invalid or doesn't offer it; the type that
 // succeeded tried first the next time; no second order after any other
-// failure; and types disabled.
+// failure; types disabled; one account for both orders; and how long to wait
+// after a refusal.
 import std;
 import hash from "github.com/kaitk/goose-hash@v0.0.10";
 import tls from "github.com/kaitk/goose-tls@v0.0.11";
@@ -23,6 +24,8 @@ fn attempt(label: const u8[:], fails: const u8[:], offers: const u8[:], s: acme:
     };
     for e in failed { print("error: ", e.message); }
     check::eq("challenges still served", site.started - site.ended, 0);
+    check::eq("accounts", ca.accounts, if ca.jwk.len > 0 { 1 } else { 0 });
+    if acme::retry_after > 0 { print("again in ", acme::retry_after, " s at the soonest"); }
     print("next, ", if acme::preferred_challenge == acme::HTTP_01 { "HTTP-01" } else { "TLS-ALPN-01" }, " first");
 }
 
