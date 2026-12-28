@@ -4,7 +4,7 @@
 // PEM in and out; and a cached certificate file split into key and chain.
 import std;
 import hash from "github.com/kaitk/goose-hash@v0.0.10";
-import tls from "github.com/kaitk/goose-tls@b55ecfd414ff4fc7a75abab62f3ddce43b6ab232";
+import tls from "github.com/kaitk/goose-tls@05807d55ed493c47ff70e686040b8aac9680e09f";
 import acme from "../../";
 import check from "../check/";
 

@@ -21,7 +21,7 @@ namespace acme;
 
 import std;
 import json;
-import tls from "github.com/kaitk/goose-tls@b55ecfd414ff4fc7a75abab62f3ddce43b6ab232";
+import tls from "github.com/kaitk/goose-tls@05807d55ed493c47ff70e686040b8aac9680e09f";
 
 // How many times a status is polled, and how long to wait between polls when
 // the CA's Retry-After doesn't say, and at most when it does.
