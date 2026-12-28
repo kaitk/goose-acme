@@ -47,8 +47,8 @@ headers and libraries installed, as goose-tls asks
 ```goose
 import std;
 import hash from "github.com/kaitk/goose-hash@v0.0.10";
-import tls from "github.com/kaitk/goose-tls@05807d55ed493c47ff70e686040b8aac9680e09f";
-import http from "github.com/kaitk/goose-http@4962ed28dc69e577d7ad84497bbc8a8a0917195b";
+import tls from "github.com/kaitk/goose-tls@bf2d6f471fd79b9391834226e51a39e3b308cf2d";
+import http from "github.com/kaitk/goose-http@ebaf7e5746b363c35f2c405aa1518a08b13b5cef";
 import acme from "github.com/kaitk/goose-acme@<tag>";
 import acme.socket;
 
@@ -142,9 +142,9 @@ tasks/          task tracking (tasks/README.md)
 | What | Pin | Why |
 |---|---|---|
 | Goose compiler | `aardappel/goose` release `v2026.6` (`052dc6f`), which the scripts fetch ([setup](docs/development.md#set-up-the-goose-compiler)) | An official release builds the same on every platform |
-| goose-tls | `github.com/kaitk/goose-tls@05807d55ed493c47ff70e686040b8aac9680e09f` | P-256 keys, ES256, the CSR, the challenge certificate, client TLS, and the table |
+| goose-tls | `github.com/kaitk/goose-tls@bf2d6f471fd79b9391834226e51a39e3b308cf2d` | P-256 keys, ES256, the CSR, the challenge certificate, client TLS, and the table |
 | goose-hash | `github.com/kaitk/goose-hash@v0.0.10` | SHA-256 |
-| goose-http | `github.com/kaitk/goose-http@4962ed28dc69e577d7ad84497bbc8a8a0917195b`, in `socket.goose`, `serve.goose`, and the programs that import them | Its HTTP client, `http.client`, for `acme.socket`; its requests and replies, for `acme::answer` |
+| goose-http | `github.com/kaitk/goose-http@ebaf7e5746b363c35f2c405aa1518a08b13b5cef`, in `socket.goose`, `serve.goose`, and the programs that import them | Its HTTP client, `http.client`, for `acme.socket`; its requests and replies, for `acme::answer` |
 | Pebble | `v2.8.0`, in `scripts/pebble.sh` | The live test's CA |
 
 ## Credits

@@ -7,7 +7,7 @@ import std;
 import base64;
 import json;
 import hash from "github.com/kaitk/goose-hash@v0.0.10";
-import tls from "github.com/kaitk/goose-tls@05807d55ed493c47ff70e686040b8aac9680e09f";
+import tls from "github.com/kaitk/goose-tls@bf2d6f471fd79b9391834226e51a39e3b308cf2d";
 
 // Appends data in base64url without padding (RFC 7515, section 2).
 fn base64url(out: u8[>..]&, data: const u8[:]) {

@@ -4,7 +4,7 @@
    ga_private makes a directory 0700 or a file 0600, and returns whether it
    could. On Windows, where these modes mean nothing, it does nothing and
    returns true: there the directory's ACL is the operator's to set.
-   ga_mode, for the tests, gives a path's permission bits, or -1. */
+   ga_mode gives a path's permission bits, or -1. */
 #include <string.h>
 
 #include "acme.h"
