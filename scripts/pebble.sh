@@ -91,7 +91,9 @@ start_pebble() {
   }
 }
 EOF
-    PEBBLE_VA_NOSLEEP=1 PEBBLE_WFE_NONCEREJECT=0 \
+    # Without its habit of reusing a valid authorization half the time, which
+    # leaves a renewal without a challenge.
+    PEBBLE_VA_NOSLEEP=1 PEBBLE_WFE_NONCEREJECT=0 PEBBLE_AUTHZREUSE=0 \
         "$bin/pebble" -config "$work/run/config.json" -dnsserver 127.0.0.1:8053 \
         >>"$work/run/pebble.log" 2>&1 &
     pebble=$!
