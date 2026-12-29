@@ -150,7 +150,7 @@ tasks/          task tracking (tasks/README.md)
 | Goose compiler | `aardappel/goose` release `v2026.6` (`052dc6f`), which the scripts fetch ([setup](docs/development.md#set-up-the-goose-compiler)) | An official release builds the same on every platform |
 | goose-tls | `github.com/kaitk/goose-tls@v0.0.12` | P-256 keys, ES256, the CSR, the challenge certificate, client TLS, and the table |
 | goose-hash | `github.com/kaitk/goose-hash@v0.0.10` | SHA-256 |
-| goose-http | `github.com/kaitk/goose-http@v0.9.0`, in `socket.goose`, `serve.goose`, and the programs that import them | Its HTTP client, `http.client`, for `acme.socket`; its requests and replies, for `acme::answer` |
+| goose-http | `github.com/kaitk/goose-http@v0.10.0`, in `socket.goose`, `serve.goose`, and the programs that import them | Its HTTP client, `http.client`, for `acme.socket`; its requests and replies, for `acme::answer` |
 | Pebble | `v2.8.0`, in `scripts/pebble.sh` | The live test's CA |
 
 ## Credits

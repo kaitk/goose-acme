@@ -8,7 +8,7 @@ import std;
 import os;
 import hash from "github.com/kaitk/goose-hash@v0.0.10";
 import tls from "github.com/kaitk/goose-tls@v0.0.12";
-import http from "github.com/kaitk/goose-http@v0.9.0";
+import http from "github.com/kaitk/goose-http@v0.10.0";
 import http.tls;
 import http.client;
 import acme from "../../";
