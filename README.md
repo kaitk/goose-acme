@@ -48,8 +48,8 @@ headers and libraries installed, as goose-tls asks
 import std;
 import hash from "github.com/kaitk/goose-hash@v0.0.10";
 import tls from "github.com/kaitk/goose-tls@v0.0.12";
-import http from "github.com/kaitk/goose-http@v0.9.0";
-import acme from "github.com/kaitk/goose-acme@v0.0.8";
+import http from "github.com/kaitk/goose-http@v0.10.0";
+import acme from "github.com/kaitk/goose-acme@v0.0.9";
 import acme.socket;
 
 // What the program serves while the CA checks it.
@@ -94,7 +94,8 @@ A goose-http server uses `acme.serve` instead, which needs no such loop or hooks
 `test/live/serve.goose` one with `acme.serve`, and `test/live/serve_http.goose` one that
 answers HTTP-01 too.
 
-The tag `v0.0.8` has everything marked 🟢 in the table above. Changed since `v0.0.7`, on
+The tag `v0.0.9` has everything marked 🟢 in the table above. Since `v0.0.8` it only moves to
+goose-http `v0.10.0`. Changed from `v0.0.7` to `v0.0.8`, on
 `acme.serve`: the lane sets each name's certificate in a `tls::Table`, in place of mail to
 each worker, so `tls_server`, `join`, `choose`, `leave`, and `plan_certificate` are gone, and
 the server's chooser calls `tls::choose`; `serve` takes the names and the table, `answer` the
